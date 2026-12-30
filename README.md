@@ -1,0 +1,104 @@
+# STM32 Audio Streamer
+
+A USB sound card with a touchscreen, running on the [STM32F746G-DISCO](https://www.st.com/en/evaluation-tools/32f746gdiscovery.html) board. Windows sees it as a loudspeaker, a microphone and a media keyboard, with no driver to install.
+
+![Six pages of the user interface](docs/images/pages.png)
+
+*Home, Media, EQ, Effects, Mic and Routing, read from the board's display memory.*
+
+## Features
+
+- **Playback:** 48 kHz stereo over USB, with a 10-band equaliser, reverb, stereo width, crossfeed, night mode and a limiter
+- **Microphone:** two onboard microphones, combined and cleaned up by a choice of methods, from simple beamforming to log-spectral noise reduction
+- **Echo cancellation:** a frequency-domain Kalman filter per microphone, for calls with loudspeakers
+- **Voice effects:** deep, high, robot and radio
+- **Routing:** hear your own voice in the headphones, or mix the PC sound into the USB microphone
+- **Media control:** play, skip and change the volume with a joystick on the touchscreen or with the blue button
+- **Display:** live spectrum, waveform, microphone level and direction, and processor load
+- **Settings** survive a restart
+
+The blue button works like the one on a headset:
+
+| Press | Alone | Then press again and hold |
+| --- | --- | --- |
+| Once | Play or pause | Volume down |
+| Twice | Next track | Skip forward |
+| Three times | Previous track | Skip back |
+
+Holding it straight away raises the volume.
+
+## How it works
+
+```mermaid
+flowchart LR
+  PC1[PC sound over USB] --> FX[Equaliser and effects] --> HP[Headphones]
+  MIC[Two microphones] --> AEC[Echo cancellation] --> NR[Beamforming, noise reduction, level] --> PC2[USB microphone]
+  FX -. reference .-> AEC
+```
+
+Playback runs in 2 ms blocks at high interrupt priority. The microphone path works on blocks of 512 samples (10.7 ms) with a 1024-point FFT at low priority, and the display is drawn in the time that is left. A USB feedback endpoint keeps the PC at the speed of the board's audio clock.
+
+## Measured
+
+| What | Result |
+| --- | --- |
+| PC to board and back, digital loopback | 864,000 samples, none different |
+| Microphone processing | at most 7.4 ms of every 10.7 ms with the default settings |
+| Processor load while playing and recording | 79 % |
+| Echo filter, simulated echo on the board | 25 dB lower |
+| Echo filter in simulated rooms, on the PC | 14 to 27 dB lower; 36 to 51 dB with noise reduction |
+
+The echo figures come from simulated echoes, not yet from a real room.
+
+## Build
+
+You need Windows, the board and:
+
+- STM32CubeIDE, for its compiler (tested with GCC 14.3). `build.ps1` looks for it in `C:\ST\STM32CubeIDE`
+- STM32CubeProgrammer
+- the STM32CubeF7 package 1.17.4 in `C:\Users\<you>\STM32Cube\Repository`. For another place, set the environment variable `CUBE` to the package folder
+
+Connect the ST-LINK socket (CN14), then build and load:
+
+```powershell
+cd samples/usb_sound_card
+./build.ps1 -Flash
+```
+
+Loading replaces the program on the board. Save the factory demo with STM32CubeProgrammer first if you want to keep it. The last flash sector (256 KB) is used for the settings.
+
+Then connect the USB FS socket (CN13) to the PC and headphones to CN10. In Windows, choose **STM32 Audio Board** as the output and input device.
+
+## Tests
+
+The sound processing also compiles on the PC, where Python tests compare it with NumPy and SciPy. This needs Visual Studio with C++, and Python with NumPy and SciPy:
+
+```powershell
+./test/run.ps1
+```
+
+`./build.ps1 -SelfTest -Flash` loads a version that plays back scripted touches and button presses. `tools/board_state.py` then checks the results over ST-LINK, and `test/loopback.py` compares the sound sample by sample.
+
+## Lessons from building it
+
+- **The cache was the limit, not the arithmetic.** The first echo canceller took 9.5 ms per block. Storing the values in the order they are used, merging two passes and moving the FFT tables to DTCM brought it to 7.4 ms.
+- **Two interrupts, one buffer.** The echo canceller changed microphone samples in place while a faster interrupt still read them. That sounded like glitches 94 times a second.
+- **Library maths is expensive.** Short versions of `exp`, `log` and rounding cut the processor load from 91 % to 56 %.
+- **Close microphones have limits.** At 21 mm apart, they cannot tell directions apart below about 500 Hz, where most of the energy of speech is.
+- **Windows changes test signals.** It processes the microphone itself, so exact tests need exclusive mode.
+
+## Contents
+
+| Folder | What |
+| --- | --- |
+| [samples/usb_sound_card](samples/usb_sound_card) | The audio streamer |
+| [samples/board_check](samples/board_check) | A small first test: LED, timer interrupt and serial port |
+| [docs](docs/README.md) | Links to the datasheets and manuals |
+
+## Licence
+
+The code written for this project is under the [MIT licence](LICENSE). Some files come from STMicroelectronics and others and keep their own terms: see [THIRD_PARTY.md](THIRD_PARTY.md).
+
+The USB vendor and product numbers belong to ST and are fine for experiments. A product would need its own.
+
+The audio streamer was written with [Claude Code](https://claude.com/claude-code).

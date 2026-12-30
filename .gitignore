@@ -25,3 +25,7 @@ backup/
 
 # Added if CubeIDE opens the whole repository as a project
 /.project
+
+# Personal working notes, local only
+/PLAN.md
+/CLAUDE.md
