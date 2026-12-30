@@ -7,10 +7,12 @@
 
 #include "assets.h"
 #include "audio_io.h"
+#include "joystick.h"
 #include "main.h"
 #include "settings.h"
 #include "stm32746g_discovery_lcd.h"
 #include "stm32746g_discovery_ts.h"
+#include "usbd_headset.h"
 
 #define LCD_W 480
 #define LCD_H 272
@@ -33,11 +35,13 @@ static uint16_t accent;
 #define PANEL_X 8
 #define PANEL_W 464 /* = WAVE_POINTS = 58 bars of 8 pixels */
 #define TAB_Y 238
-#define TAB_W 80
+#define TAB_X(i) ((i) * LCD_W / PAGES)
+#define TAB_W (LCD_W / PAGES)
 
 typedef enum
 {
   PAGE_HOME,
+  PAGE_MEDIA,
   PAGE_EQ,
   PAGE_EFFECTS,
   PAGE_MIC,
@@ -45,7 +49,8 @@ typedef enum
   PAGE_SETTINGS,
   PAGES
 } page_t;
-static const char *const page_name[PAGES] = {"Home", "EQ", "Effects", "Mic", "Routing", "Settings"};
+static const char *const page_name[PAGES] = {"Home", "Media", "EQ", "Effects",
+                                              "Mic", "Routing", "Settings"};
 
 /* Two screen images in SDRAM: one is shown while the other is drawn. */
 static uint16_t *const frame_buf[2] = {(uint16_t *)0xC0000000, (uint16_t *)0xC0040000};
@@ -122,6 +127,21 @@ static void mask_at(const mask_t *m, int cx, int cy, uint16_t color, uint16_t bg
   stamp(m->px, m->w, cx - m->w / 2, cy - m->h / 2, m->w, m->h, color, bg);
 }
 
+/* Large disc with smooth left and right edges, row by row */
+static void big_disc(int cx, int cy, int r, uint16_t color, uint16_t bg)
+{
+  for (int dy = -r; dy <= r; dy++)
+  {
+    const float half = sqrtf((float)(r * r - dy * dy));
+    const int w = (int)half;
+    fill(cx - w, cy + dy, 2 * w + 1, 1, color);
+    const uint16_t edge = mix(bg, color, (int)(16.0f * (half - (float)w)));
+    uint16_t *row = &fb[(cy + dy) * LCD_W + cx];
+    row[-w - 1] = edge;
+    row[w + 1] = edge;
+  }
+}
+
 /* Rectangle with corners from a disc of the same radius */
 static void round_rect(int x, int y, int w, int h, const mask_t *disc, uint16_t color,
                        uint16_t bg)
@@ -181,7 +201,10 @@ typedef enum
   HIT_SOFT,
   HIT_TEST,
   HIT_RESET,
-  HIT_TAB, /* six tabs */
+  HIT_PAD,
+  HIT_MEDIA_VOLUME, /* two choices */
+  HIT_MEDIA_SEEK = HIT_MEDIA_VOLUME + 2, /* two choices */
+  HIT_TAB = HIT_MEDIA_SEEK + 2, /* one per page */
   HIT_ROW = HIT_TAB + PAGES
 } hit_t;
 
@@ -270,6 +293,11 @@ static const row_t rows[] = {
 #define METER_X 356
 #define VOLUME_STEPS (VOLUME_MAX_DB - VOLUME_MIN_DB)
 
+#define PAD_X 240 /* joystick: centre, radius, distance of the icons */
+#define PAD_Y 131
+#define PAD_R 97
+#define PAD_ICONS 69
+
 #define EQ_Y 28
 #define EQ_H 144
 #define EQ_STEP_DB (EQ_H / 24) /* pixels per dB */
@@ -289,6 +317,11 @@ static const struct
   {PAGE_EQ, HIT_PRESET + 4, {228, 194, 55, 40}}, {PAGE_EQ, HIT_EQ_ON, {296, 194, 66, 40}},
   {PAGE_EQ, HIT_SOFT, {366, 194, 106, 40}},     {PAGE_MIC, HIT_TEST, {330, 176, 150, 58}},
   {PAGE_SETTINGS, HIT_RESET, {300, 196, 180, 38}},
+  {PAGE_MEDIA, HIT_PAD, {138, 26, 204, 208}},
+  {PAGE_MEDIA, HIT_MEDIA_VOLUME, {0, 52, 130, 38}},
+  {PAGE_MEDIA, HIT_MEDIA_VOLUME + 1, {0, 90, 130, 38}},
+  {PAGE_MEDIA, HIT_MEDIA_SEEK, {350, 52, 130, 38}},
+  {PAGE_MEDIA, HIT_MEDIA_SEEK + 1, {350, 90, 130, 38}},
 };
 
 static const struct
@@ -452,18 +485,19 @@ static void draw_tabs(void)
   for (int i = 0; i < PAGES; i++)
   {
     const bool on = (i == ui_page);
+    const int x = TAB_X(i);
     uint16_t bg = COL_PANEL;
     if (on || ((int)pressed == HIT_TAB + i))
     {
       bg = COL_GRID;
-      round_rect(i * TAB_W + 3, TAB_Y, TAB_W - 6, 30, &disc_10, bg, COL_PANEL);
+      round_rect(x + 1, TAB_Y, TAB_W - 2, 30, &disc_10, bg, COL_PANEL);
       if (on)
       {
-        fill(i * TAB_W + 26, TAB_Y + 26, TAB_W - 52, 3, accent);
+        fill(x + 21, TAB_Y + 26, TAB_W - 42, 3, accent);
       }
     }
-    text_centred(i * TAB_W + TAB_W / 2, TAB_Y + 7, page_name[i], &font_medium,
-                 on ? COL_TEXT : COL_DIM, bg);
+    text_centred(x + TAB_W / 2, TAB_Y + 7, page_name[i], &font_medium, on ? COL_TEXT : COL_DIM,
+                 bg);
   }
 }
 
@@ -610,6 +644,70 @@ static void draw_home(const analysis_result_t *a, const ui_status_t *st)
   pill(376, 190, 96, 30, s, settings[SET_EQ_ON] && (preset != 0), HIT_TO_EQ);
 }
 
+static joy_direction_t joystick;       /* where the finger pushes it now */
+static int stick_x, stick_y;           /* finger, relative to the centre */
+static media_action_t last_action;     /* shown for a moment */
+static uint32_t last_action_ms;
+
+static void draw_media(const ui_status_t *st)
+{
+  static const char *const names[] = {"", "Play / pause", "Next", "Previous", "Forward",
+                                      "Back", "Volume up", "Volume down"};
+  static const struct
+  {
+    joy_direction_t direction;
+    int8_t x, y;
+    const mask_t *icon;
+  } arms[] = {{JOY_UP, 0, -PAD_ICONS, &icon_louder},
+              {JOY_DOWN, 0, PAD_ICONS, &icon_quieter},
+              {JOY_LEFT, -PAD_ICONS, 0, &icon_previous},
+              {JOY_RIGHT, PAD_ICONS, 0, &icon_next}};
+  big_disc(PAD_X, PAD_Y, PAD_R, COL_PANEL, COL_BACK);
+  for (int i = 0; i < 4; i++)
+  {
+    const bool on = (joystick == arms[i].direction);
+    if (on)
+    {
+      big_disc(PAD_X + arms[i].x, PAD_Y + arms[i].y, 24, COL_GRID, COL_PANEL);
+    }
+    mask_at(arms[i].icon, PAD_X + arms[i].x, PAD_Y + arms[i].y, on ? accent : COL_TEXT,
+            on ? COL_GRID : COL_PANEL);
+  }
+
+  /* The stick follows the finger, up to 14 pixels from the centre */
+  int x = 0, y = 0;
+  if (joystick != JOY_NONE)
+  {
+    const float length = sqrtf((float)(stick_x * stick_x + stick_y * stick_y));
+    const float scale = (length > 14.0f) ? 14.0f / length : 1.0f;
+    x = (int)lroundf((float)stick_x * scale);
+    y = (int)lroundf((float)stick_y * scale);
+  }
+  const uint16_t face = (joystick != JOY_NONE) ? accent : COL_BUTTON;
+  big_disc(PAD_X + x, PAD_Y + y, 30, face, COL_PANEL);
+  mask_at(&icon_play, PAD_X + x, PAD_Y + y, (joystick != JOY_NONE) ? COL_BACK : COL_TEXT, face);
+
+  text(12, 34, "Volume of the", &font_small, COL_DIM, COL_BACK);
+  pill(8, 56, 110, 30, "PC", !settings[SET_MEDIA_VOLUME], HIT_MEDIA_VOLUME);
+  pill(8, 94, 110, 30, "Board", settings[SET_MEDIA_VOLUME], HIT_MEDIA_VOLUME + 1);
+  text(366, 34, "Skip video with", &font_small, COL_DIM, COL_BACK);
+  pill(362, 56, 110, 30, "Arrow keys", !settings[SET_MEDIA_SEEK], HIT_MEDIA_SEEK);
+  pill(362, 94, 110, 30, "Media keys", settings[SET_MEDIA_SEEK], HIT_MEDIA_SEEK + 1);
+
+  text(362, 172, "Once: next track", &font_small, COL_DIM, COL_BACK);
+  text(362, 188, "Twice or hold:", &font_small, COL_DIM, COL_BACK);
+  text(362, 204, "skip in the video", &font_small, COL_DIM, COL_BACK);
+
+  if (!st->connected)
+  {
+    text(12, 188, "USB not connected", &font_small, COL_OFF, COL_BACK);
+  }
+  else if ((last_action != MEDIA_NONE) && (HAL_GetTick() - last_action_ms < 1500U))
+  {
+    text(12, 186, names[last_action], &font_medium, accent, COL_BACK);
+  }
+}
+
 static void draw_eq(void)
 {
   const bool on = settings[SET_EQ_ON];
@@ -703,6 +801,9 @@ static void draw_page(const analysis_result_t *a, const ui_status_t *st)
     case PAGE_HOME:
       draw_home(a, st);
       break;
+    case PAGE_MEDIA:
+      draw_media(st);
+      break;
     case PAGE_EQ:
       draw_eq();
       break;
@@ -779,7 +880,7 @@ static hit_t find_hit(int x, int y)
 {
   if (y >= TAB_Y - 3)
   {
-    return (hit_t)(HIT_TAB + ((x < 0) ? 0 : ((x >= LCD_W) ? PAGES - 1 : x / TAB_W)));
+    return (hit_t)(HIT_TAB + ((x < 0) ? 0 : ((x >= LCD_W) ? PAGES - 1 : x * PAGES / LCD_W)));
   }
   for (uint32_t i = 0; i < sizeof areas / sizeof areas[0]; i++)
   {
@@ -818,6 +919,12 @@ static void first_touch(void)
     settings_set(SET_EQ_ON, 1);
     return;
   }
+  if ((pressed >= HIT_MEDIA_VOLUME) && (pressed < HIT_TAB))
+  {
+    const int i = (int)pressed - HIT_MEDIA_VOLUME;
+    settings_set((i < 2) ? SET_MEDIA_VOLUME : SET_MEDIA_SEEK, i % 2);
+    return;
+  }
   float left;
   switch (pressed)
   {
@@ -851,6 +958,93 @@ static void first_touch(void)
       break;
     default:
       break;
+  }
+}
+
+static void media_key(media_action_t action)
+{
+  const bool arrows = !settings[SET_MEDIA_SEEK];
+  const bool board = settings[SET_MEDIA_VOLUME];
+  switch (action)
+  {
+    case MEDIA_PLAY_PAUSE:
+      headset_press_media(KEY_PLAY_PAUSE);
+      break;
+    case MEDIA_NEXT:
+      headset_press_media(KEY_NEXT);
+      break;
+    case MEDIA_PREVIOUS:
+      headset_press_media(KEY_PREVIOUS);
+      break;
+    case MEDIA_FORWARD:
+    case MEDIA_BACK:
+      if (arrows)
+      {
+        headset_press_keyboard((action == MEDIA_FORWARD) ? KEYBOARD_RIGHT : KEYBOARD_LEFT);
+      }
+      else
+      {
+        headset_press_media((action == MEDIA_FORWARD) ? KEY_FAST_FORWARD : KEY_REWIND);
+      }
+      break;
+    case MEDIA_VOLUME_UP:
+    case MEDIA_VOLUME_DOWN:
+      if (board)
+      {
+        settings_set(SET_VOLUME, settings[SET_VOLUME] + ((action == MEDIA_VOLUME_UP) ? 1 : -1));
+      }
+      else
+      {
+        headset_press_media((action == MEDIA_VOLUME_UP) ? KEY_VOLUME_UP : KEY_VOLUME_DOWN);
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+#ifdef SELF_TEST
+/* The self-test must not control the user's programs. It only notes the actions, and
+ * sends the PC harmless keys for test/media_keys.cpp: F24, which programs do not use, and
+ * one step of volume down and up again. */
+volatile uint8_t media_log[16];
+volatile uint32_t media_count;
+static void media_do(media_action_t action)
+{
+  if (settings[SET_MEDIA_VOLUME])
+  {
+    media_key(action);
+  }
+  if (action == MEDIA_FORWARD)
+  {
+    headset_press_keyboard(KEYBOARD_F24);
+  }
+  else if (action == MEDIA_PREVIOUS)
+  {
+    headset_press_media(KEY_VOLUME_DOWN);
+    headset_press_media(KEY_VOLUME_UP);
+  }
+  media_log[media_count % sizeof media_log] = (uint8_t)action;
+  media_count++;
+}
+#else
+#define media_do media_key
+#endif
+
+static void update_joystick(bool on_pad, int x, int y)
+{
+  if (on_pad)
+  {
+    stick_x = x - PAD_X;
+    stick_y = y - PAD_Y;
+  }
+  joystick = on_pad ? joystick_direction(stick_x, stick_y, joystick) : JOY_NONE;
+  const media_action_t action = joystick_update(joystick, HAL_GetTick());
+  if (action != MEDIA_NONE)
+  {
+    media_do(action);
+    last_action = action;
+    last_action_ms = HAL_GetTick();
   }
 }
 
@@ -1050,24 +1244,35 @@ static const struct
   {90, 210, 90, 210, 2},    /* preset Bass */
   {31, 64, 449, 136, 4},    /* draw a line from +6 at the left to -6 at the right */
   {420, 210, 420, 210, 2},  /* soft treble off */
-  {200, 255, 200, 255, 2},  /* tab Effects */
+  {240, 255, 240, 255, 2},  /* tab Effects */
   {184, 43, 292, 43, 3},    /* reverb 50 % */
   {440, 136, 440, 136, 2},  /* night mode */
   {270, 175, 270, 175, 2},  /* voice High */
-  {280, 255, 280, 255, 2},  /* tab Mic */
+  {309, 255, 309, 255, 2},  /* tab Mic */
   {430, 43, 430, 43, 2},    /* method Focus */
   {440, 123, 440, 123, 2},  /* automatic level off */
   {184, 153, 292, 153, 3},  /* manual gain 18 dB */
-  {360, 255, 360, 255, 2},  /* tab Routing */
+  {377, 255, 377, 255, 2},  /* tab Routing */
   {200, 105, 400, 105, 3},  /* PC to USB mic 100 % */
   {460, 205, 460, 205, 2},  /* swap left and right */
-  {440, 255, 440, 255, 2},  /* tab Settings */
+  {446, 255, 446, 255, 2},  /* tab Settings */
   {440, 43, 440, 43, 2},    /* waveform on */
   {230, 177, 230, 177, 2},  /* colour Blue */
   {400, 214, 400, 214, 2},  /* reset: first tap changes nothing */
   {400, 214, 400, 214, 2},  /* reset: second tap */
-  {40, 255, 40, 255, 2},    /* tab Home */
+  {34, 255, 34, 255, 2},    /* tab Home */
   {322, 178, 322, 178, 2},  /* microphone back on */
+  {103, 255, 103, 255, 2},  /* tab Media */
+  {60, 108, 60, 108, 2},    /* volume of the board */
+  {240, 62, 240, 62, 2},    /* joystick up */
+  {240, 131, 240, 200, 4},  /* dragged from the centre down */
+  {400, 108, 400, 108, 2},  /* skip with media keys */
+  {60, 70, 60, 70, 2},      /* volume of the PC again */
+  {240, 131, 240, 131, 2},  /* centre: play or pause */
+  {309, 131, 309, 131, 2},  /* right, */
+  {309, 131, 309, 131, 2},  /* and a second time: forward */
+  {171, 131, 171, 131, 2},  /* left once: previous, after a pause */
+  {309, 131, 309, 131, 21}, /* right held for 0.7 s: forward twice */
 };
 #define TOUCHES (sizeof script / sizeof script[0])
 volatile touch_check_t touch_check[TOUCHES];
@@ -1140,6 +1345,7 @@ void ui_update(const analysis_result_t *a, const ui_status_t *status)
   const bool ignore = sleep_control(down || button);
   handle_touch(down && !ignore, x, y);
   talk_held = button || (pressed == HIT_MIC);
+  update_joystick(pressed == HIT_PAD, x, y);
   if (button && !button_was_down && !settings[SET_HOLD_TO_TALK])
   {
     ui_mic_mute = !ui_mic_mute;

@@ -1,4 +1,5 @@
-/* Screen and touch. Six pages with a tab bar: Home, EQ, Effects, Mic, Routing, Settings.
+/* Screen and touch. Seven pages with a tab bar: Home, Media, EQ,
+ * Effects, Mic, Routing, Settings.
  * The blue button on the board switches the microphone (or talks while held). */
 #ifndef UI_H
 #define UI_H

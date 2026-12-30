@@ -326,6 +326,7 @@ USBD_StatusTypeDef USBD_LL_Init(USBD_HandleTypeDef *pdev)
   HAL_PCDEx_SetTxFiFo(&hpcd, 0, 0x20);
   HAL_PCDEx_SetTxFiFo(&hpcd, 1, 0x10); /* speaker feedback, 3 bytes */
   HAL_PCDEx_SetTxFiFo(&hpcd, 2, 0x40); /* microphone, up to 98 bytes */
+  HAL_PCDEx_SetTxFiFo(&hpcd, 3, 0x10); /* media keys, 2 bytes */
 #endif
   
 #ifdef USE_USB_HS

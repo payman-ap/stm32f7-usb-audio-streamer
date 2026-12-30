@@ -70,6 +70,27 @@ def sign(plus):
     return shrink(im)
 
 
+def media(kind):
+    im, d = canvas(28)
+    if kind == "play":  # play and pause in one icon
+        d.polygon(p(4, 6, 14, 14, 4, 22), fill=255)
+        for x in (17, 22):
+            d.rounded_rectangle(p(x, 6, x + 3, 22), S, fill=255)
+    elif kind in ("next", "previous"):
+        d.polygon(p(5, 6, 13, 14, 5, 22), fill=255)
+        d.polygon(p(12, 6, 20, 14, 12, 22), fill=255)
+        d.rounded_rectangle(p(20.5, 6, 23.5, 22), S, fill=255)
+        if kind == "previous":
+            im = im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    else:  # volume: loudspeaker with plus or minus
+        d.rounded_rectangle(p(2, 10, 7, 18), S, fill=255)
+        d.polygon(p(5, 10.5, 12, 5, 12, 23, 5, 17.5), fill=255)
+        d.rounded_rectangle(p(16, 12.8, 26, 15.2), S, fill=255)
+        if kind == "louder":
+            d.rounded_rectangle(p(19.8, 9, 22.2, 19), S, fill=255)
+    return shrink(im)
+
+
 out = ["/* Made by tools/make_assets.py: do not edit. Font: DejaVu Sans. */",
        '#include "assets.h"', ""]
 
@@ -83,7 +104,10 @@ def data(name, raw):
 masks = {"disc_26": disc(26), "disc_20": disc(20), "disc_10": disc(10), "disc_7": disc(7),
          "disc_3": disc(3), "icon_speaker": speaker(False), "icon_speaker_off": speaker(True),
          "icon_mic": mic(False), "icon_mic_off": mic(True), "icon_plus": sign(True),
-         "icon_minus": sign(False)}
+         "icon_minus": sign(False),
+         "icon_play": media("play"), "icon_next": media("next"),
+         "icon_previous": media("previous"), "icon_louder": media("louder"),
+         "icon_quieter": media("quieter")}
 for name, im in masks.items():
     data(name + "_px", im.tobytes())
     out.append(f"const mask_t {name} = {{{im.width}, {im.height}, {name}_px}};\n")

@@ -2,7 +2,7 @@
 as a PNG and prints the counters. With the self-test build it also checks the touches.
 
 Usage: python tools/board_state.py release|selftest <screen.png> [--page N] [--set NAME=VALUE ...]
---page opens a page first (0 Home ... 5 Settings), --set changes settings, e.g. REVERB=50.
+--page opens a page first (0 Home ... 6 Settings), --set changes settings, e.g. REVERB=50.
 """
 import argparse
 import glob
@@ -97,7 +97,7 @@ print("settings:", " ".join(f"{n}={now[i]}" for n, i in ids.items() if n != "COU
 if "touch_check" not in sym:
     sys.exit(0)
 LINE = [round(6 - 12 * i / 9) for i in range(10)]
-HOME, EQ, EFFECTS, MIC, ROUTING, SETTINGS = range(6)
+HOME, MEDIA, EQ, EFFECTS, MIC, ROUTING, SETTINGS = range(7)
 expected = [  # after each touch of the script in ui.c: page and what must be set
     (HOME, {"VOLUME": -11}), (HOME, {"VOLUME": -3}), (HOME, {"VOLUME": -30}),
     (HOME, {"speaker": 1}), (HOME, {"mic": 1}), (EQ, {}), (EQ, {"bands": [6, 5, 4, 2, 0, 0, 0, 0, 0, 0]}),
@@ -105,11 +105,16 @@ expected = [  # after each touch of the script in ui.c: page and what must be se
     (EFFECTS, {"NIGHT": 1}), (EFFECTS, {"VOICE": 2}), (MIC, {}), (MIC, {"METHOD": 5}),
     (MIC, {"AUTO_LEVEL": 0}), (MIC, {"GAIN": 18}), (ROUTING, {}), (ROUTING, {"PC_TO_USB": 100}),
     (ROUTING, {"OUTPUT": 2}), (SETTINGS, {}), (SETTINGS, {"SHOW_WAVE": 1}), (SETTINGS, {"COLOUR": 1}),
-    (SETTINGS, {}), (SETTINGS, {"reset": 1}), (HOME, {}), (HOME, {"mic": 0})]
+    (SETTINGS, {}), (SETTINGS, {"reset": 1}), (HOME, {}), (HOME, {"mic": 0}),
+    (MEDIA, {}), (MEDIA, {"MEDIA_VOLUME": 1}), (MEDIA, {"VOLUME": -12}), (MEDIA, {"VOLUME": -13}),
+    (MEDIA, {"MEDIA_SEEK": 1}), (MEDIA, {"MEDIA_VOLUME": 0}), *[(MEDIA, {})] * 5]
+actions = ["", "play", "next", "previous", "forward", "back", "vol+", "vol-"]
+expected_actions = ["vol+", "vol-", "play", "forward", "previous", "forward", "forward"]
 default = {"VOLUME": -13, "EQ_ON": 1, "SOFT_TREBLE": 1, "REVERB": 0, "WIDTH": 100, "CROSSFEED": 0,
            "NIGHT": 0, "VOICE": 0, "METHOD": 4, "REDUCTION": 18, "AUTO_LEVEL": 1, "GAIN": 20,
            "PC_TO_PHONES": 100, "MIC_TO_PHONES": 0, "PC_TO_USB": 0, "MIC_TO_USB": 100, "DUCK": 0,
-           "OUTPUT": 0, "SHOW_WAVE": 0, "SHOW_CPU": 1, "HOLD_TO_TALK": 0, "SLEEP": 0, "COLOUR": 0}
+           "OUTPUT": 0, "SHOW_WAVE": 0, "SHOW_CPU": 1, "HOLD_TO_TALK": 0, "SLEEP": 0, "COLOUR": 0,
+           "MEDIA_VOLUME": 0, "MEDIA_SEEK": 0}
 state, bands, mute = dict(default), [0] * 10, {"speaker": 0, "mic": 0}
 size = 12 + 2 * count
 done = get("touch_checks_done", "I")[0]
@@ -140,3 +145,5 @@ for i, (page, change) in enumerate(expected[:done]):
     if wrong:
         print(f"touch {i}: " + "; ".join(wrong))
 print(f"touches: {good} of {len(expected)} right")
+log = [actions[i] for i in get("media_log", "16B")[:get("media_count", "I")[0]]]
+print("joystick:", "right" if log == expected_actions else f"WRONG, expected {expected_actions}", log)

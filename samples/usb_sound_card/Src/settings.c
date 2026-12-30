@@ -15,7 +15,7 @@
 #define RECORD_WORDS 32U
 #define RECORDS (0x40000U / (4U * RECORD_WORDS))
 #define ERASE_ABOVE (RECORDS * 3U / 4U)
-#define MAGIC (0x57A10000U | (uint32_t)SET_COUNT)
+#define MAGIC 0x57A10000U /* plus the number of settings in the record */
 
 typedef union
 {
@@ -57,6 +57,8 @@ const setting_range_t setting_range[SET_COUNT] = {
   [SET_HOLD_TO_TALK] = {0, 1, 0},
   [SET_SLEEP] = {0, 3, 0},
   [SET_COLOUR] = {0, 3, 0},
+  [SET_MEDIA_VOLUME] = {0, 1, 0},
+  [SET_MEDIA_SEEK] = {0, 1, 0},
 };
 
 static const record_t *record(uint32_t i)
@@ -107,7 +109,7 @@ static void save(void)
   {
     record_t r;
     memset(&r, 0, sizeof r);
-    r.s.magic = MAGIC;
+    r.s.magic = MAGIC | (uint32_t)SET_COUNT;
     memcpy(r.s.value, settings, sizeof settings);
     r.word[RECORD_WORDS - 1U] = checksum(&r);
     HAL_FLASH_Unlock();
@@ -135,9 +137,12 @@ void settings_load(void)
   for (uint32_t i = used; (i > 0U) && !found; i--)
   {
     const record_t *r = record(i - 1U);
-    if ((r->s.magic == MAGIC) && (r->word[RECORD_WORDS - 1U] == checksum(r)))
+    /* A record of an older version has fewer settings: the new ones keep their defaults */
+    const int stored = (int)(r->s.magic & 0xFFFFU);
+    if (((r->s.magic & 0xFFFF0000U) == MAGIC) && (stored <= SET_COUNT) &&
+        (r->word[RECORD_WORDS - 1U] == checksum(r)))
     {
-      for (int k = 0; k < SET_COUNT; k++)
+      for (int k = 0; k < stored; k++)
       {
         settings_set((setting_t)k, r->s.value[k]);
       }

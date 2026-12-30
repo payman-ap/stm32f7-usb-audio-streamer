@@ -26,6 +26,7 @@ typedef struct
 extern const mask_t disc_26, disc_20, disc_10, disc_7, disc_3;
 extern const mask_t icon_speaker, icon_speaker_off, icon_mic, icon_mic_off;
 extern const mask_t icon_plus, icon_minus;
+extern const mask_t icon_play, icon_next, icon_previous, icon_louder, icon_quieter;
 extern const font_t font_small, font_medium, font_large;
 
 #endif

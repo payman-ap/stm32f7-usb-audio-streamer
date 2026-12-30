@@ -31,6 +31,9 @@ typedef enum
   SET_HOLD_TO_TALK,
   SET_SLEEP,  /* index of the choices: never, 1, 5, 15 minutes */
   SET_COLOUR,
+  SET_MEDIA_VOLUME, /* 0: volume of the PC, 1: volume of the board */
+  SET_MEDIA_SEEK,   /* 0: arrow keys, 1: fast forward and rewind keys */
+  /* Add new settings here, at the end: saved ones are found by their number */
   SET_COUNT
 } setting_t;
 
