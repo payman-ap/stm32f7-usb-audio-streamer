@@ -19,3 +19,6 @@ build/
 # Python
 __pycache__/
 .venv/
+
+# Factory firmware copy (ST software, local only)
+backup/
