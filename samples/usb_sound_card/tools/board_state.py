@@ -91,6 +91,8 @@ h = get("headset", "4?7I")
 print("speaker/mic streaming %d %d | feedback %.4f frames/ms | packets 47/48/49: %d %d %d"
       % (h[0], h[1], h[5] / 16384, *h[8:]))
 print("mic: delay %.2f samples, speech %.2f, gain %.1f dB, level %.1f dBFS" % get("mic_stats", "4f"))
+if "passthrough_errors" in sym:
+    print("passthrough: %d samples checked, %d wrong" % (get("passthrough_checked", "I")[0], get("passthrough_errors", "I")[0]))
 print("echo: filter %.1f dB, active %d" % get("echo_stats", "f?"))
 now = get("settings", f"{count}h")
 print("settings:", " ".join(f"{n}={now[i]}" for n, i in ids.items() if n != "COUNT"))

@@ -33,8 +33,8 @@ typedef struct
 {
   mic_config_t mic;
   float mic_to_usb, pc_to_usb; /* gains, 0 to 1 */
-  /* Hear yourself: straight from the microphones, because the enhancement would delay it
-     by 21 ms or more. 0 to 1 */
+  /* Hear yourself, 0 to 1. Straight from the microphones, 2 to 4 ms late. Only with a voice
+     effect it is the processed voice, which comes about 25 ms late. */
   float mic_to_phones;
   bool duck; /* lower the PC sound while you talk */
   bool echo_cancel;

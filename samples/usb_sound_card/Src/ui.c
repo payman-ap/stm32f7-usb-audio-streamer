@@ -247,7 +247,7 @@ static const char *const method_help[] = {
   "Beam + spectral subtraction. Simple, may leave watery sounds",
   "Beam + Wiener filter. Strong and smooth",
   "Beam + log-spectral gain + less room sound. Best for calls",
-  "Clear + turns down sound from above and below your direction",
+  "Clear + turns down sound from other directions than yours",
 };
 static const char *const output_names[] = {"Stereo", "Mono", "Swap L/R"};
 static const char *const sleep_names[] = {"Never", "1 min", "5 min", "15 min"};
@@ -551,6 +551,21 @@ static void draw_wave(const float *wave, int top_y, int height)
   }
 }
 
+/* Green, from -24 dBFS over yellow (-12) to orange (-6), and red from -3 dBFS */
+static uint16_t level_colour(float db)
+{
+  const uint16_t green = RGB(64, 210, 120), yellow = RGB(250, 214, 64);
+  if (db >= -3.0f)
+  {
+    return COL_OFF;
+  }
+  if (db >= -12.0f)
+  {
+    return mix(yellow, COL_MIC, (int)fminf(16.0f, (db + 12.0f) * (16.0f / 6.0f)));
+  }
+  return mix(green, yellow, (int)fmaxf(0.0f, (db + 24.0f) * (16.0f / 12.0f)));
+}
+
 static void draw_spectrum(const float *db, int top_y, int height)
 {
   round_rect(PANEL_X, top_y, PANEL_W, height, &disc_10, COL_PANEL, COL_BACK);
@@ -637,12 +652,12 @@ static void draw_home(const analysis_result_t *a, const ui_status_t *st)
          speaker_off ? COL_DIM : accent, COL_TEXT);
   text_centred(VOL_MID, LABEL_Y, "Volume", &font_small, COL_DIM, COL_BACK);
 
-  /* Microphone level: 9 steps of 6 dB up to full scale */
+  /* Microphone level: 9 steps of 6 dB. The last one lights from -3 dBFS */
   const int lit = mic_off ? 0 : (int)((st->mic_db + 57.0f) / 6.0f);
   for (int i = 0; i < 9; i++)
   {
     fill(METER_X, BUTTON_Y + 22 - 6 * i, 6, 4,
-         (i < lit) ? ((i > 7) ? COL_OFF : COL_MIC) : COL_BUTTON);
+         (i < lit) ? level_colour(6.0f * (float)i - 51.0f) : COL_BUTTON);
   }
 
   snprintf(s, sizeof s, "Mic: %s", method_names[settings[SET_METHOD]]);
@@ -766,14 +781,17 @@ static void draw_mic(const ui_status_t *st)
   text(12, 178, "Level", &font_small, COL_DIM, COL_BACK);
   const int w = (int)fmaxf(0.0f, fminf(200.0f, (st->mic_db + 60.0f) * (200.0f / 60.0f)));
   fill(90, 182, 200, 8, COL_BUTTON);
-  fill(90, 182, (w < 180) ? w : 180, 8, COL_MIC);
-  fill(270, 182, w - 180, 8, COL_OFF); /* the last 6 dB */
+  for (int x = 0; x < w; x += 5) /* 1.5 dB each */
+  {
+    fill(90 + x, 182, (w - x < 5) ? w - x : 5, 8, level_colour(0.3f * (float)(x + 5) - 60.0f));
+  }
 
-  text(12, 204, "Up / down", &font_small, COL_DIM, COL_BACK);
+  /* Microphone 1 is the left one: its sound arrives there first, a positive delay */
+  text(12, 204, "Left / right", &font_small, COL_DIM, COL_BACK);
   round_rect(90, 208, 200, 6, &disc_3, COL_BUTTON, COL_BACK);
   fill(189, 205, 2, 12, COL_GRID);
   const float d = fmaxf(-4.0f, fminf(4.0f, st->mic_delay));
-  mask_at(&disc_7, 190 + (int)lroundf(23.0f * d), 211, (st->speech > 0.5f) ? COL_MIC : COL_DIM,
+  mask_at(&disc_7, 190 - (int)lroundf(23.0f * d), 211, (st->speech > 0.5f) ? COL_MIC : COL_DIM,
           COL_BACK);
 
   if (st->echo_active && settings[SET_ECHO])

@@ -110,7 +110,7 @@ int main(void)
       .mic_in_use = headset.mic_streaming,
       .host_speaker_mute = headset.speaker_mute,
       .host_mic_mute = headset.mic_mute,
-      .mic_db = mic_stats.out_db,
+      .mic_db = mic_stats.peak_db,
       .mic_delay = mic_stats.delay_samples,
       .speech = mic_stats.speech,
       .cpu_load = cpu_load,

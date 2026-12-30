@@ -11,6 +11,6 @@ API void p_config(const float *eq, float pre, float w, float cf, float rv, int n
 }
 API void p_run(const int16_t *in, int16_t *out, int frames, int duck)
 {
-  play_fx_run(in, out, frames, NULL, duck != 0);
+  play_fx_run(in, out, frames, NULL, duck != 0, NULL);
 }
 API float p_response(const float *eq, float hz) { return play_fx_eq_response_db(eq, hz); }

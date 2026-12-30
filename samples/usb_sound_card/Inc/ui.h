@@ -14,7 +14,7 @@ typedef struct
   bool playing;          /* the PC is sending sound */
   bool mic_in_use;       /* a program on the PC is recording */
   bool host_speaker_mute, host_mic_mute;
-  float mic_db;          /* microphone level after processing, dBFS */
+  float mic_db;          /* peak level of the microphone after processing, dBFS */
   float mic_delay;       /* direction of the talker, samples between the microphones */
   float speech;          /* 0 to 1 */
   uint32_t cpu_load;     /* percent */

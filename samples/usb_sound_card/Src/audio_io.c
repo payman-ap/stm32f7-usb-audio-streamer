@@ -61,10 +61,17 @@ static volatile uint32_t pc_wr;
  * Both DMA streams start together. The first half is written after 96 samples, when the
  * other half starts to play, so played[n] leaves the board while microphone sample
  * n + 192 is captured. The reference is delayed by 64 samples less than that, so that the
- * echo always lies inside the filter. */
+ * echo always lies inside the filter. The user's own voice is left out: the filter would
+ * try to remove the voice with its own copy. */
 #define PLAYED_DELAY (2U * HALF - 64U)
 static float played[MIC_FIFO / 2U] SRAM;
 #define PLAYED_LENGTH (MIC_FIFO / 2U)
+
+/* The enhanced voice for the headphones. It is ready at most two blocks after its first
+ * sample was captured; two halves more cover the steps of the interrupts. */
+#define VOICE_RING 2048U /* power of two */
+#define VOICE_DELAY (2U * MIC_HOP + 2U * HALF)
+static int16_t voice_ring[VOICE_RING] SDRAM;
 
 #define TEST_LENGTH (5U * 48000U)
 static int16_t test_voice[TEST_LENGTH] SDRAM;
@@ -109,6 +116,7 @@ int audio_io_init(void)
   mic_enhance_init();
   echo_cancel_init();
   memset(played, 0, sizeof played);
+  memset(voice_ring, 0, sizeof voice_ring);
   play_fx_init();
   memset(mic_fifo, 0, sizeof mic_fifo);
   memset(mic_in, 0, sizeof mic_in);
@@ -189,31 +197,69 @@ voice_test_t audio_voice_test_state(float *seconds_left)
 
 /* ---- SAI interrupts ------------------------------------------------------- */
 
+#ifdef SELF_TEST
+/* Known microphone samples, so that the passthrough can be checked one by one */
+volatile uint32_t passthrough_checked, passthrough_errors;
+static int16_t test_pattern(uint32_t c)
+{
+  return (int16_t)((c * 7919U) % 401U) - 200;
+}
+#endif
+
 /* The user's own voice for the headphones. Returns false if there is nothing to add. */
 static bool own_voice(float *voice)
 {
   static float gain, low;
   static uint32_t rd;
-  const float target = audio_mic_mute ? 0.0f : 8.0f * route.mic_to_phones;
+  static bool processed; /* source: the enhanced voice, or straight from the microphones */
+  const bool want_processed = (route.mic.effect != VOICE_NORMAL);
+  float target = audio_mic_mute ? 0.0f : route.mic_to_phones * (processed ? 1.0f : 8.0f);
   bool any = false;
   memset(voice, 0, HALF * sizeof voice[0]);
 
-  /* Stay 1 to 3 halves behind the capture, whichever interrupt comes first */
-  const uint32_t behind = mic_captured - rd;
-  if ((behind < HALF) || (behind > 3U * HALF))
+  if (processed != want_processed)
   {
-    rd = mic_captured - 2U * HALF;
+    if (gain == 0.0f)
+    {
+      processed = want_processed;
+      low = 0.0f;
+    }
+    target = 0.0f; /* fade out before changing the source */
+  }
+
+  /* Stay a fixed time behind the capture, give or take one half, whichever interrupt
+   * comes first */
+  const uint32_t distance = processed ? VOICE_DELAY : 2U * HALF;
+  const uint32_t behind = mic_captured - rd;
+  if ((behind < distance - HALF) || (behind > distance + HALF))
+  {
+    rd = mic_captured - distance;
   }
   if ((gain != 0.0f) || (target != 0.0f))
   {
+#ifdef SELF_TEST
+    passthrough_checked += HALF;
+    if (processed && ((int32_t)(mic_processed - rd) < (int32_t)HALF))
+    {
+      passthrough_errors++; /* not processed yet */
+    }
+#endif
     const float step = (target - gain) / (float)HALF;
     for (uint32_t i = 0; i < HALF; i++)
     {
       const uint32_t c = rd + i;
+      gain += step;
+      if (processed)
+      {
+        voice[i] = gain * (float)voice_ring[c % VOICE_RING] * (1.0f / 32768.0f);
+        continue;
+      }
       const int16_t *b = &mic_in[(c / MIC_HOP) % MIC_BLOCKS][2U * (c % MIC_HOP)];
+#ifdef SELF_TEST
+      passthrough_errors += (b[0] != test_pattern(c)) || (b[1] != test_pattern(c));
+#endif
       const float x = ((float)b[0] + (float)b[1]) * (0.5f / 32768.0f);
       low += 0.0194f * (x - low); /* high-pass at 150 Hz */
-      gain += step;
       voice[i] = gain * (x - low);
     }
     gain = target;
@@ -242,7 +288,7 @@ static bool own_voice(float *voice)
 static void play_half(int16_t *dst)
 {
   static int16_t pc[2U * HALF];
-  static float voice[HALF];
+  static float voice[HALF], pc_played[HALF];
   const uint32_t start = DWT->CYCCNT;
   if (play_restart)
   {
@@ -288,11 +334,10 @@ static void play_half(int16_t *dst)
 
   const bool add = own_voice(voice);
   play_fx_run(pc, dst, HALF, add ? voice : NULL,
-              (route.duck && talking) || (test_state != VOICE_TEST_OFF));
+              (route.duck && talking) || (test_state != VOICE_TEST_OFF), pc_played);
   for (uint32_t i = 0; i < HALF; i++)
   {
-    played[(w + i) % PLAYED_LENGTH] =
-        ((float)dst[2U * i] + (float)dst[2U * i + 1U]) * (0.5f / 32768.0f);
+    played[(w + i) % PLAYED_LENGTH] = pc_played[i];
   }
   audio_tap_write(dst, HALF); /* the display shows what you hear */
 
@@ -309,8 +354,13 @@ static void capture_half(const int16_t *src)
   for (uint32_t i = 0; i < HALF; i++, c++)
   {
     int16_t *b = mic_in[(c / MIC_HOP) % MIC_BLOCKS];
+#ifdef SELF_TEST
+    (void)src;
+    b[2U * (c % MIC_HOP)] = b[2U * (c % MIC_HOP) + 1U] = test_pattern(c);
+#else
     b[2U * (c % MIC_HOP)] = src[2U * i];
     b[2U * (c % MIC_HOP) + 1U] = src[2U * i + 1U];
+#endif
   }
   mic_captured = c;
   if (c - mic_processed >= MIC_HOP)
@@ -387,7 +437,10 @@ void DSP_IRQHandler(void)
     {
       audio_counters.mic_overruns++; /* processing too slow: old data was overwritten */
     }
-    int16_t *mic = mic_in[(p / MIC_HOP) % MIC_BLOCKS];
+    /* A copy, because the echo cancellation changes it while own_voice() still reads the
+       original */
+    static int16_t mic[2U * MIC_HOP];
+    memcpy(mic, mic_in[(p / MIC_HOP) % MIC_BLOCKS], sizeof mic);
     const float *echo = NULL;
     if (route.echo_cancel)
     {
@@ -400,6 +453,10 @@ void DSP_IRQHandler(void)
       echo_was_on = false;
     }
     mic_enhance_run(mic, mic_block, &route.mic, echo);
+    for (uint32_t i = 0; i < MIC_HOP; i++)
+    {
+      voice_ring[(p + i) % VOICE_RING] = mic_block[i];
+    }
     update_talking();
     if (test_state == VOICE_TEST_RECORD)
     {

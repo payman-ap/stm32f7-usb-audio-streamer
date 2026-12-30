@@ -289,15 +289,16 @@ static void night_mode(float *x, uint32_t frames)
 }
 
 void play_fx_run(const int16_t *in, int16_t *out, uint32_t frames, const float *own_voice,
-                 bool duck)
+                 bool duck, float *pc_mono)
 {
   float x[2U * 96U];
   while (frames > 96U)
   {
-    play_fx_run(in, out, 96U, own_voice, duck);
+    play_fx_run(in, out, 96U, own_voice, duck, pc_mono);
     in += 2U * 96U;
     out += 2U * 96U;
     own_voice = (own_voice != NULL) ? own_voice + 96U : NULL;
+    pc_mono = (pc_mono != NULL) ? pc_mono + 96U : NULL;
     frames -= 96U;
   }
   if (changed)
@@ -393,6 +394,7 @@ void play_fx_run(const int16_t *in, int16_t *out, uint32_t frames, const float *
       l *= duck_gain;
       r *= duck_gain;
     }
+    const float pc = 0.5f * (l + r);
     if (own_voice != NULL)
     {
       l += own_voice[i];
@@ -401,6 +403,10 @@ void play_fx_run(const int16_t *in, int16_t *out, uint32_t frames, const float *
     /* Limiter at full scale: instant attack, 50 ms release */
     limiter_env = fmaxf(fmaxf(fabsf(l), fabsf(r)), limiter_env * 0.99958f);
     const float g = (limiter_env > 0.99997f) ? 0.99997f / limiter_env : 1.0f;
+    if (pc_mono != NULL)
+    {
+      pc_mono[i] = pc * g;
+    }
     out[2U * i] = (int16_t)fast_round(l * g * 32768.0f);
     out[2U * i + 1U] = (int16_t)fast_round(r * g * 32768.0f);
   }

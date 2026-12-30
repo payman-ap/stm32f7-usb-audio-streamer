@@ -59,6 +59,7 @@ typedef struct
   float speech;        /* speech presence 0 to 1 */
   float agc_db;        /* level control gain */
   float out_db;        /* RMS of the output block, dBFS */
+  float peak_db;       /* peak level, falls by 28 dB/s; 0 if the microphones overload */
 } mic_stats_t;
 
 void mic_enhance_init(void);

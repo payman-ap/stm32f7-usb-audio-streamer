@@ -37,9 +37,10 @@ void play_fx_init(void);
 void play_fx_configure(const play_config_t *config);
 
 /* in, out: interleaved stereo. own_voice: mono samples to add, or NULL.
- * duck = true lowers the PC sound by 15 dB. */
+ * duck = true lowers the PC sound by 15 dB.
+ * pc_mono: gets the mean of left and right of what is played, without own_voice; or NULL. */
 void play_fx_run(const int16_t *in, int16_t *out, uint32_t frames, const float *own_voice,
-                 bool duck);
+                 bool duck, float *pc_mono);
 
 /* Exact gain of the equaliser at one frequency, in dB. Call play_fx_init first. */
 float play_fx_eq_response_db(const float *eq_db, float hz);

@@ -490,7 +490,7 @@ void mic_enhance_run(const int16_t *in, int16_t *out, const mic_config_t *config
   }
   float g = fast_from_db(start_db);
   const float g_step = (fast_from_db(agc_db) - g) / (float)MIC_HOP;
-  float out_sum = 1e-12f;
+  float out_sum = 1e-12f, peak = 1e-6f;
   for (uint32_t n = 0; n < MIC_HOP; n++, g += g_step)
   {
     float x = block[n] * g;
@@ -501,8 +501,18 @@ void mic_enhance_run(const int16_t *in, int16_t *out, const mic_config_t *config
       x *= LIMIT / limiter_env;
     }
     out_sum += x * x;
+    peak = fmaxf(peak, fabsf(x));
     out[n] = (int16_t)fast_round(x * 32767.0f);
   }
   mic_stats.agc_db = agc_db;
   mic_stats.out_db = fast_power_db(out_sum / (float)MIC_HOP);
+  for (uint32_t n = 0; n < 2U * MIC_HOP; n++)
+  {
+    if ((in[n] >= 32700) || (in[n] <= -32700))
+    {
+      peak = 1.0f;
+      break;
+    }
+  }
+  mic_stats.peak_db = fmaxf(fast_power_db(peak * peak), mic_stats.peak_db - 0.3f);
 }
