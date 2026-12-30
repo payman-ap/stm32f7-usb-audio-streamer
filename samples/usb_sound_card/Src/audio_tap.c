@@ -7,7 +7,7 @@
 /* Twice the largest read, so the interrupt never overwrites frames being copied. */
 #define RING_FRAMES 8192U /* power of two */
 
-static int16_t ring[2U * RING_FRAMES] __attribute__((section(".sram")));
+static int16_t ring[2U * RING_FRAMES] __attribute__((section(".sdram")));
 static volatile uint32_t frames_written; /* counts up forever and may wrap */
 static volatile uint32_t last_write_ms;
 static volatile bool any_audio;

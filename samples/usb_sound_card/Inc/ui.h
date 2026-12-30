@@ -18,6 +18,8 @@ typedef struct
   float mic_delay;       /* direction of the talker, samples between the microphones */
   float speech;          /* 0 to 1 */
   uint32_t cpu_load;     /* percent */
+  bool echo_active;      /* the echo cancellation has something to do */
+  float echo_db;         /* reduction by its filter */
 } ui_status_t;
 
 /* Starts the display, the external memory and the touchscreen. */

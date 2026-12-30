@@ -59,4 +59,18 @@ static inline float fast_power_db(float power)
   return 4.34294482f * fast_log(power);
 }
 
+/* Angle of (x, y) in radians, error below 2e-5. (0, 0) gives 0. */
+static inline float fast_atan2(float y, float x)
+{
+  const float ax = fabsf(x), ay = fabsf(y);
+  const float q = fminf(ax, ay) / (fmaxf(ax, ay) + 1e-30f), s = q * q;
+  /* Abramowitz and Stegun, 4.4.49 */
+  float a = q * (1.0f + s * (-0.3333314528f + s * (0.1999355085f + s * (-0.1420889944f +
+            s * (0.1065626393f + s * (-0.0752896400f + s * (0.0429096138f +
+            s * (-0.0161657367f + s * 0.0028662257f))))))));
+  a = (ay > ax) ? 1.57079633f - a : a;
+  a = (x < 0.0f) ? 3.14159265f - a : a;
+  return (y < 0.0f) ? -a : a;
+}
+
 #endif

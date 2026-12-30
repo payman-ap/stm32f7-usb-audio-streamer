@@ -37,6 +37,8 @@ typedef struct
      by 21 ms or more. 0 to 1 */
   float mic_to_phones;
   bool duck; /* lower the PC sound while you talk */
+  bool echo_cancel;
+  float output_gain; /* of the codec, set by volume and mute: the echo changes with it */
 } audio_route_t;
 void audio_configure(const play_config_t *play, const audio_route_t *route);
 

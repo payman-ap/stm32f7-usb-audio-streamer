@@ -247,7 +247,7 @@ static const char *const method_help[] = {
   "Beam + spectral subtraction. Simple, may leave watery sounds",
   "Beam + Wiener filter. Strong and smooth",
   "Beam + log-spectral gain + less room sound. Best for calls",
-  "Clear + turns down people talking from the side",
+  "Clear + turns down sound from above and below your direction",
 };
 static const char *const output_names[] = {"Stereo", "Mono", "Swap L/R"};
 static const char *const sleep_names[] = {"Never", "1 min", "5 min", "15 min"};
@@ -276,11 +276,12 @@ static const row_t rows[] = {
   {PAGE_ROUTING, ROW_SWITCH, SET_DUCK, 152, "Lower the PC sound while I talk"},
   {PAGE_ROUTING, ROW_CHOICE, SET_OUTPUT, 192, "Headphones", NULL, 0, 3, 184, output_names},
 
-  {PAGE_SETTINGS, ROW_SWITCH, SET_SHOW_WAVE, 28, "Waveform on the Home page"},
-  {PAGE_SETTINGS, ROW_SWITCH, SET_SHOW_CPU, 59, "CPU load in the top bar"},
-  {PAGE_SETTINGS, ROW_SWITCH, SET_HOLD_TO_TALK, 90, "Hold the mic button on Home to talk"},
-  {PAGE_SETTINGS, ROW_CHOICE, SET_SLEEP, 126, "Screen off", NULL, 0, 4, 112, sleep_names},
-  {PAGE_SETTINGS, ROW_CHOICE, SET_COLOUR, 162, "Colour", NULL, 0, 4, 112, colour_names},
+  {PAGE_SETTINGS, ROW_SWITCH, SET_SHOW_WAVE, 26, "Waveform on the Home page"},
+  {PAGE_SETTINGS, ROW_SWITCH, SET_SHOW_CPU, 54, "CPU load in the top bar"},
+  {PAGE_SETTINGS, ROW_SWITCH, SET_HOLD_TO_TALK, 82, "Hold the mic button on Home to talk"},
+  {PAGE_SETTINGS, ROW_SWITCH, SET_ECHO, 110, "Echo cancellation for loudspeakers"},
+  {PAGE_SETTINGS, ROW_CHOICE, SET_SLEEP, 140, "Screen off", NULL, 0, 4, 112, sleep_names},
+  {PAGE_SETTINGS, ROW_CHOICE, SET_COLOUR, 173, "Colour", NULL, 0, 4, 112, colour_names},
 };
 #define ROWS (sizeof rows / sizeof rows[0])
 
@@ -317,7 +318,7 @@ static const struct
   {PAGE_EQ, HIT_PRESET + 2, {118, 194, 55, 40}}, {PAGE_EQ, HIT_PRESET + 3, {173, 194, 55, 40}},
   {PAGE_EQ, HIT_PRESET + 4, {228, 194, 55, 40}}, {PAGE_EQ, HIT_EQ_ON, {296, 194, 66, 40}},
   {PAGE_EQ, HIT_SOFT, {366, 194, 106, 40}},     {PAGE_MIC, HIT_TEST, {330, 176, 150, 58}},
-  {PAGE_SETTINGS, HIT_RESET, {300, 196, 180, 38}},
+  {PAGE_SETTINGS, HIT_RESET, {300, 204, 180, 31}},
   {PAGE_MEDIA, HIT_PAD, {138, 26, 204, 208}},
   {PAGE_MEDIA, HIT_MEDIA_VOLUME, {0, 52, 130, 38}},
   {PAGE_MEDIA, HIT_MEDIA_VOLUME + 1, {0, 90, 130, 38}},
@@ -768,12 +769,19 @@ static void draw_mic(const ui_status_t *st)
   fill(90, 182, (w < 180) ? w : 180, 8, COL_MIC);
   fill(270, 182, w - 180, 8, COL_OFF); /* the last 6 dB */
 
-  text(12, 204, "Direction", &font_small, COL_DIM, COL_BACK);
+  text(12, 204, "Up / down", &font_small, COL_DIM, COL_BACK);
   round_rect(90, 208, 200, 6, &disc_3, COL_BUTTON, COL_BACK);
   fill(189, 205, 2, 12, COL_GRID);
   const float d = fmaxf(-4.0f, fminf(4.0f, st->mic_delay));
   mask_at(&disc_7, 190 + (int)lroundf(23.0f * d), 211, (st->speech > 0.5f) ? COL_MIC : COL_DIM,
           COL_BACK);
+
+  if (st->echo_active && settings[SET_ECHO])
+  {
+    char e[24];
+    snprintf(e, sizeof e, "Echo filter: -%d dB", (int)fmaxf(0.0f, st->echo_db));
+    text_centred(401, 222, e, &font_small, COL_DIM, COL_BACK);
+  }
 
   float left;
   const voice_test_t test = audio_voice_test_state(&left);
@@ -785,8 +793,8 @@ static void draw_mic(const ui_status_t *st)
   }
   const uint16_t face = face_of((test == VOICE_TEST_RECORD) ? COL_OFF
                                 : (test == VOICE_TEST_PLAY) ? accent : COL_BUTTON, HIT_TEST);
-  round_rect(330, 182, 142, 40, &disc_10, face, COL_BACK);
-  text_centred(401, 195, s, &font_small, (test == VOICE_TEST_PLAY) ? COL_BACK : COL_TEXT, face);
+  round_rect(330, 178, 142, 40, &disc_10, face, COL_BACK);
+  text_centred(401, 191, s, &font_small, (test == VOICE_TEST_PLAY) ? COL_BACK : COL_TEXT, face);
 }
 
 static void draw_page(const analysis_result_t *a, const ui_status_t *st)
@@ -819,8 +827,8 @@ static void draw_page(const analysis_result_t *a, const ui_status_t *st)
       draw_mic(st);
       break;
     case PAGE_SETTINGS:
-      text(12, 206, "Settings are saved automatically", &font_small, COL_DIM, COL_BACK);
-      pill(306, 199, 166, 30, reset_armed ? "Tap again to reset" : "Reset all settings",
+      text(12, 212, "Settings are saved automatically", &font_small, COL_DIM, COL_BACK);
+      pill(306, 206, 166, 26, reset_armed ? "Tap again to reset" : "Reset all settings",
            reset_armed, HIT_RESET);
       break;
     default:
@@ -1232,6 +1240,7 @@ static void apply(const ui_status_t *st)
 {
   static int16_t done[SET_COUNT];
   static bool started, done_mute;
+  static bool route_mute; /* mute state in the last audio_configure */
 
   accent = colours[settings[SET_COLOUR]];
   audio_mic_mute = mic_is_off(st);
@@ -1241,7 +1250,7 @@ static void apply(const ui_status_t *st)
     audio_set_mute(mute);
     done_mute = mute;
   }
-  if (started && (memcmp(done, settings, sizeof done) == 0))
+  if (started && (mute == route_mute) && (memcmp(done, settings, sizeof done) == 0))
   {
     return;
   }
@@ -1259,6 +1268,7 @@ static void apply(const ui_status_t *st)
     compute_eq_curve();
   }
   started = true;
+  route_mute = mute;
   memcpy(done, settings, sizeof done);
 
   play_config_t play = {
@@ -1285,6 +1295,12 @@ static void apply(const ui_status_t *st)
     .pc_to_usb = loudness(SET_PC_TO_USB),
     .mic_to_phones = loudness(SET_MIC_TO_PHONES),
     .duck = settings[SET_DUCK],
+    .echo_cancel = settings[SET_ECHO],
+#ifdef SELF_TEST /* the touch script mutes the output, but the echo must still be tested */
+    .output_gain = powf(10.0f, 0.05f * (float)settings[SET_VOLUME]),
+#else
+    .output_gain = mute ? 0.0f : powf(10.0f, 0.05f * (float)settings[SET_VOLUME]),
+#endif
   };
   audio_configure(&play, &route);
 }

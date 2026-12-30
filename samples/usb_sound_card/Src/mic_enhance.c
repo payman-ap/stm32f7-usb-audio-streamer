@@ -14,8 +14,10 @@
 /* Large arrays go to SRAM on the board. */
 #ifdef _MSC_VER
 #define BIG
+#define EXTERNAL
 #else
 #define BIG __attribute__((section(".sram")))
+#define EXTERNAL __attribute__((section(".sdram"))) /* slower, for the voice effects */
 #endif
 
 #define MAX_DELAY 12        /* samples: microphones up to 8.5 cm apart */
@@ -27,6 +29,7 @@
 
 #define FOCUS_FIRST 11U     /* 515 Hz: below, the phase says little about direction */
 #define FOCUS_WIDTH 0.8f    /* samples of delay */
+#define ECHO_FLOOR 1e-5f    /* -50 dB */
 #define XI_MIN 0.00316f     /* -25 dB */
 #define NOISE_START_BLOCKS 20U
 #define AGC_TARGET_DB (-22.0f)
@@ -51,12 +54,13 @@ static float s11[BINS] BIG;
 static float s22[BINS] BIG;
 static cplx phat[BINS] BIG;  /* smoothed cross spectrum, phase only */
 static float noise[BINS] BIG;
+static float echo_before[BINS] BIG; /* echo in the previous block */
 static float presence[BINS] BIG;
 static float prev_clean[BINS] BIG; /* gain^2 * |Y|^2 of the previous block */
 
 #define PITCH_LINE 2048U /* power of two */
 #define PITCH_SPAN 1200.0f /* 25 ms */
-static float pitch_line[PITCH_LINE] BIG;
+static float pitch_line[PITCH_LINE] EXTERNAL;
 static uint32_t pitch_pos;
 static float pitch_phase;
 static float radio_state[2][2]; /* high-pass, low-pass */
@@ -81,6 +85,7 @@ void mic_enhance_init(void)
   memset(s22, 0, sizeof s22);
   memset(phat, 0, sizeof phat);
   memset(noise, 0, sizeof noise);
+  memset(echo_before, 0, sizeof echo_before);
   memset(presence, 0, sizeof presence);
   memset(prev_clean, 0, sizeof prev_clean);
   memset(hp_state, 0, sizeof hp_state);
@@ -239,17 +244,17 @@ static void radio(float *x)
   }
 }
 
-/* Gain from the noise level for one bin, before the lower limit */
-static float reduction_gain(mic_method_t method, uint32_t k, float power)
+/* Gain for one bin from the power of noise and echo, before the lower limit */
+static float reduction_gain(mic_method_t method, uint32_t k, float power, float unwanted)
 {
-  const float gamma = fminf(power / noise[k], 1000.0f);
+  const float gamma = fminf(power / unwanted, 1000.0f);
   if (method == MIC_SUBTRACT)
   {
     /* Subtract more than the average noise when the signal is weak */
     const float alpha = fmaxf(1.0f, fminf(4.75f, 4.0f - 0.65f * fast_log(gamma + 1e-6f)));
     return sqrtf(fmaxf(1.0f - alpha / (gamma + 1e-6f), 0.0f));
   }
-  float xi = 0.96f * prev_clean[k] / noise[k] + 0.04f * fmaxf(gamma - 1.0f, 0.0f);
+  float xi = 0.96f * prev_clean[k] / unwanted + 0.04f * fmaxf(gamma - 1.0f, 0.0f);
   xi = fmaxf(xi, XI_MIN);
   const float ratio = xi / (1.0f + xi);
   float gain = ratio;
@@ -276,11 +281,12 @@ static float direction_gain(uint32_t k, float ph_r, float ph_i)
 {
   const float re = s12[k].re * ph_r + s12[k].im * ph_i;
   const float im = s12[k].im * ph_r - s12[k].re * ph_i;
-  const float off = atan2f(im, re) * (float)N / (TWO_PI * (float)k * FOCUS_WIDTH);
+  const float off = fast_atan2(im, re) * (float)N / (TWO_PI * (float)k * FOCUS_WIDTH);
   return fast_exp(-0.5f * fminf(off * off, 40.0f));
 }
 
-void mic_enhance_run(const int16_t *in, int16_t *out, const mic_config_t *config)
+void mic_enhance_run(const int16_t *in, int16_t *out, const mic_config_t *config,
+                     const float *echo)
 {
   const mic_method_t method = config->method;
   const float gain_min = fast_from_db(-config->reduction_db);
@@ -346,6 +352,18 @@ void mic_enhance_run(const int16_t *in, int16_t *out, const mic_config_t *config
     const float yi = 0.5f * (spec[0][2U * k + 1U] + br * ph_i + bi * ph_r);
     const float power = yr * yr + yi * yi + 1e-16f;
 
+    /* This block overlaps the previous one: take the stronger echo of the two */
+    float echo_now = 0.0f;
+    if (echo != NULL)
+    {
+      echo_now = fmaxf(echo[k], echo_before[k]);
+      echo_before[k] = echo[k];
+    }
+    else
+    {
+      echo_before[k] = 0.0f;
+    }
+
     /* Noise level: updated in proportion to the probability that speech is absent.
        The first blocks are assumed to be noise. */
     if (blocks < NOISE_START_BLOCKS)
@@ -356,14 +374,16 @@ void mic_enhance_run(const int16_t *in, int16_t *out, const mic_config_t *config
     else
     {
       const float xi1 = 31.6228f; /* 15 dB, the level assumed when speech is present */
-      float e = power / noise[k] * (xi1 / (1.0f + xi1));
+      const float unwanted = noise[k] + echo_now;
+      float e = power / unwanted * (xi1 / (1.0f + xi1));
       float p = 1.0f / (1.0f + (1.0f + xi1) * fast_exp(-fminf(e, 50.0f)));
       presence[k] += 0.1f * (p - presence[k]);
       if (presence[k] > 0.99f)
       {
         p = fminf(p, 0.99f); /* prevents a permanent lock after a jump in noise */
       }
-      noise[k] += 0.15f * (1.0f - p) * (power - noise[k]);
+      /* Not learned from blocks where the echo is stronger than the noise */
+      noise[k] += 0.15f * (1.0f - p) * (noise[k] / unwanted) * (power - noise[k]);
       if ((k >= SPEECH_FIRST) && (k <= SPEECH_LAST))
       {
         speech_sum += p;
@@ -373,7 +393,7 @@ void mic_enhance_run(const int16_t *in, int16_t *out, const mic_config_t *config
     float gain = 1.0f;
     if (method >= MIC_SUBTRACT)
     {
-      gain = reduction_gain(method, k, power);
+      gain = reduction_gain(method, k, power, noise[k] + echo_now);
       if (method >= MIC_CLEAR)
       {
         gain *= spatial_gain(k, ph_r, ph_i);
@@ -394,8 +414,16 @@ void mic_enhance_run(const int16_t *in, int16_t *out, const mic_config_t *config
         }
         gain *= g;
       }
-      gain = fmaxf(gain, gain_min);
     }
+    else if (echo_now > 0.0f)
+    {
+      gain = sqrtf(fmaxf(1.0f - echo_now / power, 0.0f));
+    }
+    /* Noise is lowered to a floor that still sounds natural, echo much further */
+    const float noise_floor = (method >= MIC_SUBTRACT) ? gain_min : 1.0f;
+    const float floor_power = (noise_floor * noise_floor * noise[k] + ECHO_FLOOR * echo_now) /
+                              (noise[k] + echo_now);
+    gain = fmaxf(gain, sqrtf(floor_power));
     if (config->effect == VOICE_ROBOT)
     {
       /* Same phase everywhere puts one pulse in the middle of each block: 94 per second */

@@ -28,7 +28,9 @@ typedef enum
   MIC_WIENER,   /* + Wiener gain, decision-directed (Scalart and Filho, 1996) */
   MIC_CLEAR,    /* + log-spectral amplitude gain (Ephraim and Malah, 1985) and a
                    coherence post-filter (Zelinski, 1988) */
-  MIC_FOCUS,    /* as MIC_CLEAR, and lowers sound from other directions */
+  MIC_FOCUS,    /* as MIC_CLEAR, and lowers sound from other directions. Two microphones
+                   only see the angle to the line through them: with one above the other,
+                   above and below, but not left and right */
   MIC_METHODS
 } mic_method_t;
 
@@ -61,8 +63,10 @@ typedef struct
 
 void mic_enhance_init(void);
 
-/* in: MIC_HOP interleaved stereo frames. out: MIC_HOP mono samples. */
-void mic_enhance_run(const int16_t *in, int16_t *out, const mic_config_t *config);
+/* in: MIC_HOP interleaved stereo frames. out: MIC_HOP mono samples.
+ * echo: power spectrum of the echo left in this block (echo_cancel_run), or NULL. */
+void mic_enhance_run(const int16_t *in, int16_t *out, const mic_config_t *config,
+                     const float *echo);
 
 extern mic_stats_t mic_stats;
 

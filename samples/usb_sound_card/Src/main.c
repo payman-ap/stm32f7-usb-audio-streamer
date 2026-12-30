@@ -14,6 +14,7 @@
 #include "analysis.h"
 #include "audio_io.h"
 #include "audio_tap.h"
+#include "echo_cancel.h"
 #include "mic_enhance.h"
 #include "settings.h"
 #include "ui.h"
@@ -29,7 +30,7 @@ static void SystemClock_Config(void);
 static void Error_Handler(void);
 static void CPU_CACHE_Enable(void);
 
-static int16_t pcm[2U * ANALYSIS_FRAMES] __attribute__((section(".sram")));
+static int16_t pcm[2U * ANALYSIS_FRAMES] __attribute__((section(".sdram")));
 analysis_result_t analysis; /* global so that a debugger can read it */
 volatile uint32_t frame_time_us, frame_time_max_us;
 volatile uint32_t cpu_load; /* percent, over the last second */
@@ -68,11 +69,15 @@ int main(void)
   DWT->CYCCNT = 0;
   DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 
-  audio_tap_init();
-  analysis_init(&analysis);
   settings_load();
   /* The display first: it starts the external memory that the effects use */
-  if ((ui_init() != 0) || (audio_io_init() != 0))
+  if (ui_init() != 0)
+  {
+    Error_Handler();
+  }
+  audio_tap_init();
+  analysis_init(&analysis);
+  if (audio_io_init() != 0)
   {
     Error_Handler();
   }
@@ -109,6 +114,8 @@ int main(void)
       .mic_delay = mic_stats.delay_samples,
       .speech = mic_stats.speech,
       .cpu_load = cpu_load,
+      .echo_active = echo_stats.active,
+      .echo_db = echo_stats.reduction_db,
     };
     if (ui_needs_analysis())
     {

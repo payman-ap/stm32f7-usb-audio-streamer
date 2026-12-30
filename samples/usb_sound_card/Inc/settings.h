@@ -33,6 +33,7 @@ typedef enum
   SET_COLOUR,
   SET_MEDIA_VOLUME, /* 0: volume of the PC, 1: volume of the board */
   SET_MEDIA_SEEK,   /* 0: arrow keys, 1: fast forward and rewind keys */
+  SET_ECHO,         /* echo cancellation */
   /* Add new settings here, at the end: saved ones are found by their number */
   SET_COUNT
 } setting_t;

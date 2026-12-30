@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "audio_tap.h"
+#include "echo_cancel.h"
 #include "fast_math.h"
 #include "real_fft.h"
 #include "stm32746g_discovery_audio.h"
@@ -18,7 +19,9 @@
 #define PLAY_TARGET 480.0f /* level that the feedback holds: 10 ms */
 #define MIC_BLOCKS 4U
 #define MIC_FIFO 4096U    /* samples, power of two */
-#define MIC_TARGET 960.0f /* captured but not yet sent: one block, processing, margin */
+/* Captured but not yet sent: one block (512), up to one block time of processing (512),
+ * the steps of DMA and USB (144) and a margin */
+#define MIC_TARGET 1344.0f
 #define CONTROL_GAIN (1.0f / 2048.0f) /* frames per ms, per frame of error */
 
 /* An interrupt that the board does not use otherwise, triggered by software at the
@@ -53,6 +56,15 @@ static audio_route_t route; /* written with the enhancement interrupt off */
  * left channel back instead of the microphone. */
 static int16_t pc_mono[MIC_FIFO] SRAM;
 static volatile uint32_t pc_wr;
+
+/* What the headphone output plays, as mono: the reference for the echo cancellation.
+ * Both DMA streams start together. The first half is written after 96 samples, when the
+ * other half starts to play, so played[n] leaves the board while microphone sample
+ * n + 192 is captured. The reference is delayed by 64 samples less than that, so that the
+ * echo always lies inside the filter. */
+#define PLAYED_DELAY (2U * HALF - 64U)
+static float played[MIC_FIFO / 2U] SRAM;
+#define PLAYED_LENGTH (MIC_FIFO / 2U)
 
 #define TEST_LENGTH (5U * 48000U)
 static int16_t test_voice[TEST_LENGTH] SDRAM;
@@ -95,6 +107,8 @@ int audio_io_init(void)
 {
   real_fft_init();
   mic_enhance_init();
+  echo_cancel_init();
+  memset(played, 0, sizeof played);
   play_fx_init();
   memset(mic_fifo, 0, sizeof mic_fifo);
   memset(mic_in, 0, sizeof mic_in);
@@ -275,6 +289,11 @@ static void play_half(int16_t *dst)
   const bool add = own_voice(voice);
   play_fx_run(pc, dst, HALF, add ? voice : NULL,
               (route.duck && talking) || (test_state != VOICE_TEST_OFF));
+  for (uint32_t i = 0; i < HALF; i++)
+  {
+    played[(w + i) % PLAYED_LENGTH] =
+        ((float)dst[2U * i] + (float)dst[2U * i + 1U]) * (0.5f / 32768.0f);
+  }
   audio_tap_write(dst, HALF); /* the display shows what you hear */
 
   const uint32_t us = (DWT->CYCCNT - start) / (SystemCoreClock / 1000000U);
@@ -319,6 +338,31 @@ void BSP_AUDIO_IN_TransferComplete_CallBack(void)
 
 /* ---- Enhancement interrupt ------------------------------------------------ */
 
+/* Removes the echo from one block of the microphones. Returns the power of the rest. */
+static const float *cancel_echo(uint32_t first, int16_t *mic)
+{
+  static float reference[MIC_HOP] SRAM;
+  static float gain;
+  const float step = (route.output_gain - gain) / (float)MIC_HOP;
+  for (uint32_t i = 0; i < MIC_HOP; i++)
+  {
+    gain += step;
+    reference[i] = gain * played[(first + i - PLAYED_DELAY) % PLAYED_LENGTH];
+  }
+  gain = route.output_gain;
+#ifdef SELF_TEST
+  /* An echo with known size and delay (300 samples) instead of the microphones.
+   * It is 1.1 times what the output plays, so it follows the volume like a real one. */
+  for (uint32_t i = 0; i < MIC_HOP; i++)
+  {
+    const float x = 36000.0f * gain * played[(first + i - PLAYED_DELAY - 300U) % PLAYED_LENGTH];
+    mic[2U * i] = (int16_t)fast_round(x);
+    mic[2U * i + 1U] = (int16_t)fast_round(0.8f * x);
+  }
+#endif
+  return echo_cancel_run(reference, mic);
+}
+
 /* True from the start of speech until 0.8 s after it */
 static void update_talking(void)
 {
@@ -334,6 +378,7 @@ static void update_talking(void)
 void DSP_IRQHandler(void)
 {
   static float gain = 1.0f, pc_gain;
+  static bool echo_was_on;
   while (mic_captured - mic_processed >= MIC_HOP)
   {
     const uint32_t start = DWT->CYCCNT;
@@ -342,7 +387,19 @@ void DSP_IRQHandler(void)
     {
       audio_counters.mic_overruns++; /* processing too slow: old data was overwritten */
     }
-    mic_enhance_run(mic_in[(p / MIC_HOP) % MIC_BLOCKS], mic_block, &route.mic);
+    int16_t *mic = mic_in[(p / MIC_HOP) % MIC_BLOCKS];
+    const float *echo = NULL;
+    if (route.echo_cancel)
+    {
+      echo = cancel_echo(p, mic);
+      echo_was_on = true;
+    }
+    else if (echo_was_on)
+    {
+      echo_cancel_init(); /* learns from the start when switched on again */
+      echo_was_on = false;
+    }
+    mic_enhance_run(mic, mic_block, &route.mic, echo);
     update_talking();
     if (test_state == VOICE_TEST_RECORD)
     {

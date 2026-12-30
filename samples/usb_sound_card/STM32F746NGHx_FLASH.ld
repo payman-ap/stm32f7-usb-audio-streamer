@@ -31,7 +31,7 @@ ENTRY(Reset_Handler)
 /* Highest address of the user mode stack */
 _estack = 0x20050000;    /* end of RAM */
 /* Generate a link error if heap and stack don't fit into RAM */
-_Min_Heap_Size = 0x4000;      /* required amount of heap  */
+_Min_Heap_Size = 0x1000;      /* required amount of heap: nothing uses it so far */
 _Min_Stack_Size = 0x2000; /* required amount of stack */
 
 /* Specify the memory areas */
@@ -39,7 +39,7 @@ MEMORY
 {
 /* The last sector, 256 KB at 0x080C0000, holds the user's settings (settings.c) */
 FLASH (rx)      : ORIGIN = 0x08000000, LENGTH = 768K
-/* DTCM is never cached, so the USB audio buffer (on the heap) is safe for DMA here.
+/* DTCM is never cached, so the DMA buffers are safe here.
    The linker reports an error if it no longer fits. */
 RAM (xrw)      : ORIGIN = 0x20000000, LENGTH = 64K
 /* SRAM1 + SRAM2: cached. Large CPU-only analysis buffers, and the stack at the top. */

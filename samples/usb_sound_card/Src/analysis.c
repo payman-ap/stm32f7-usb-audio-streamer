@@ -8,7 +8,7 @@
 #define N ANALYSIS_FRAMES
 #define FALL_DB_PER_FRAME 1.5f
 
-static float window[N] __attribute__((section(".sram")));
+static float window[N] __attribute__((section(".sdram")));
 static float time_buf[N] __attribute__((section(".sram")));
 static float freq_buf[N] __attribute__((section(".sram")));
 static float power[N / 2U] __attribute__((section(".sram")));

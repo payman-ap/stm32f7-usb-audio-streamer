@@ -59,6 +59,7 @@ const setting_range_t setting_range[SET_COUNT] = {
   [SET_COLOUR] = {0, 3, 0},
   [SET_MEDIA_VOLUME] = {0, 1, 0},
   [SET_MEDIA_SEEK] = {0, 1, 0},
+  [SET_ECHO] = {0, 1, 1},
 };
 
 static const record_t *record(uint32_t i)
@@ -149,6 +150,9 @@ void settings_load(void)
       found = true;
     }
   }
+#ifdef SELF_TEST
+  settings_reset(); /* the expected results start from the defaults */
+#endif
   memcpy(saved, settings, sizeof saved);
 #ifndef SELF_TEST
   if (used > ERASE_ABOVE) /* nearly full, or still holding another program's data */

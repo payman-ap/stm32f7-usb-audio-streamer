@@ -37,6 +37,9 @@ $(OUT)/usb_sound_card.elf: $(OBJ) $(LD)
 	arm-none-eabi-gcc $(CPU) -T$(LD) -specs=nosys.specs -specs=nano.specs -Wl,--gc-sections \
 	  -Wl,--no-warn-rwx-segments -Wl,-Map=$(OUT)/usb_sound_card.map $(OBJ) -lm -o $@
 
+# The sound processing with full optimisation; for the rest, -O2 is fast enough and smaller.
+$(OUT)/echo_cancel.c.o $(OUT)/mic_enhance.c.o $(OUT)/arm_%.c.o: FLAGS += -O3 -funroll-loops
+
 # The DSP library does not include the chip header, so tell it about the FPU.
 $(OUT)/arm_%.o: FLAGS += -D__FPU_PRESENT=1
 

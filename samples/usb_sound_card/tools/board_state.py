@@ -67,7 +67,7 @@ if write:
 
 with tempfile.TemporaryDirectory() as tmp:
     ram_file, fb_file = os.path.join(tmp, "ram.bin"), os.path.join(tmp, "fb.bin")
-    out = cli("-halt", "-u", "0x20000000", "0x8000", ram_file, "-u", "0xC0000000", "0x80000",
+    out = cli("-halt", "-u", "0x20000000", "0x10000", ram_file, "-u", "0xC0000000", "0x80000",
               fb_file, "-r32", "0x400168AC", "4", "-r32", "0xE000ED28", "4", "-run")
     ram, fb = Path(ram_file).read_bytes(), Path(fb_file).read_bytes()
 word = {l.split(":")[0].strip(): l.split(":")[1].strip() for l in out.splitlines() if l.startswith("0x")}
@@ -91,6 +91,7 @@ h = get("headset", "4?7I")
 print("speaker/mic streaming %d %d | feedback %.4f frames/ms | packets 47/48/49: %d %d %d"
       % (h[0], h[1], h[5] / 16384, *h[8:]))
 print("mic: delay %.2f samples, speech %.2f, gain %.1f dB, level %.1f dBFS" % get("mic_stats", "4f"))
+print("echo: filter %.1f dB, active %d" % get("echo_stats", "f?"))
 now = get("settings", f"{count}h")
 print("settings:", " ".join(f"{n}={now[i]}" for n, i in ids.items() if n != "COUNT"))
 
@@ -117,7 +118,7 @@ default = {"VOLUME": -13, "EQ_ON": 1, "SOFT_TREBLE": 1, "REVERB": 0, "WIDTH": 10
            "NIGHT": 0, "VOICE": 0, "METHOD": 4, "REDUCTION": 18, "AUTO_LEVEL": 1, "GAIN": 20,
            "PC_TO_PHONES": 100, "MIC_TO_PHONES": 0, "PC_TO_USB": 0, "MIC_TO_USB": 100, "DUCK": 0,
            "OUTPUT": 0, "SHOW_WAVE": 0, "SHOW_CPU": 1, "HOLD_TO_TALK": 0, "SLEEP": 0, "COLOUR": 0,
-           "MEDIA_VOLUME": 0, "MEDIA_SEEK": 0}
+           "MEDIA_VOLUME": 0, "MEDIA_SEEK": 0, "ECHO": 1}
 state, bands, mute = dict(default), [0] * 10, {"speaker": 0, "mic": 0}
 size = 12 + 2 * count
 done = get("touch_checks_done", "I")[0]

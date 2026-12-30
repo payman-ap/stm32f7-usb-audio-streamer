@@ -1,6 +1,7 @@
 /* PC build of the sound processing for the Python tests, with a plain FFT. */
 #include <math.h>
 #include "../Src/mic_enhance.c"
+#include "../Inc/echo_cancel.h"
 #define API __declspec(dllexport)
 
 static void fft(double *re, double *im, int n, int sign)
@@ -52,9 +53,23 @@ API void t_run(const int16_t *in, int16_t *out, int method, int effect, float re
                int auto_level, float gain, float *stats)
 {
   mic_config_t c = {(mic_method_t)method, (voice_effect_t)effect, reduction, auto_level != 0, gain};
-  mic_enhance_run(in, out, &c);
+  mic_enhance_run(in, out, &c, NULL);
   memcpy(stats, &mic_stats, sizeof mic_stats);
 }
 API float t_expint(float x) { return expint(x); }
 API float t_exp(float x) { return fast_exp(x); }
 API float t_log(float x) { return fast_log(x); }
+
+/* Echo cancellation, then the enhancement as in t_run. echo = 0: cancellation off */
+API void t_echo_init(void) { echo_cancel_init(); }
+API void t_echo_run(const float *played, int16_t *mic, int16_t *out, int echo, int method,
+                    int auto_level, float gain, float *stats)
+{
+  mic_config_t c = {(mic_method_t)method, VOICE_NORMAL, 18.0f, auto_level != 0, gain};
+  const float *left = echo ? echo_cancel_run(played, mic) : NULL;
+  mic_enhance_run(mic, out, &c, left);
+  stats[0] = echo_stats.reduction_db;
+  stats[1] = mic_stats.speech;
+}
+
+API float t_atan2(float y, float x) { return fast_atan2(y, x); }
