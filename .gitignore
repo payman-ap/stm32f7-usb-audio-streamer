@@ -1,0 +1,21 @@
+# Vendor PDFs: see docs/README.md for links
+docs/vendor/
+
+# STM32CubeIDE / Eclipse
+.metadata/
+.settings/
+Debug/
+Release/
+*.launch
+
+# Build output
+build/
+*.o
+*.d
+*.elf
+*.map
+*.list
+
+# Python
+__pycache__/
+.venv/
