@@ -29,3 +29,7 @@ backup/
 # Personal working notes, local only
 /PLAN.md
 /CLAUDE.md
+
+# Recordings for the soundboard: usually not free to publish
+/samples/usb_sound_card/sounds/
+/samples/usb_sound_card/Inc/sounds_local.h

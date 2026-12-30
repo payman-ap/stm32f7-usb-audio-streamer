@@ -76,4 +76,5 @@ API float t_atan2(float y, float x) { return fast_atan2(y, x); }
 
 /* Voice effects alone, one block. The spectrum effects need t_run. */
 API void t_voice_init(void) { voice_fx_init(); }
+API void t_pad(float ratio, float strength) { voice_fx_pad(ratio, strength); }
 API void t_voice(int effect, float *x) { voice_fx_run((voice_effect_t)effect, x); }

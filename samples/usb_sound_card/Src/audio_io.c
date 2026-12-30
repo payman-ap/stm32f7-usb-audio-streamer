@@ -7,6 +7,7 @@
 #include "echo_cancel.h"
 #include "fast_math.h"
 #include "real_fft.h"
+#include "soundboard.h"
 #include "stm32746g_discovery_audio.h"
 
 #define SRAM __attribute__((section(".sram")))
@@ -118,6 +119,7 @@ int audio_io_init(void)
   memset(played, 0, sizeof played);
   memset(voice_ring, 0, sizeof voice_ring);
   play_fx_init();
+  soundboard_init();
   memset(mic_fifo, 0, sizeof mic_fifo);
   memset(mic_in, 0, sizeof mic_in);
   memset(pc_mono, 0, sizeof pc_mono);
@@ -289,6 +291,7 @@ static void play_half(int16_t *dst)
 {
   static int16_t pc[2U * HALF];
   static float voice[HALF], pc_played[HALF];
+  static float sound[HALF] SRAM;
   const uint32_t start = DWT->CYCCNT;
   if (play_restart)
   {
@@ -332,12 +335,21 @@ static void play_half(int16_t *dst)
   }
   pc_wr = w + HALF;
 
-  const bool add = own_voice(voice);
+  bool add = own_voice(voice);
+  memset(sound, 0, sizeof sound);
+  if (soundboard_add(SOUND_TO_PHONES, sound, HALF, 0.7f))
+  {
+    for (uint32_t i = 0; i < HALF; i++)
+    {
+      voice[i] += sound[i];
+    }
+    add = true;
+  }
   play_fx_run(pc, dst, HALF, add ? voice : NULL,
               (route.duck && talking) || (test_state != VOICE_TEST_OFF), pc_played);
   for (uint32_t i = 0; i < HALF; i++)
   {
-    played[(w + i) % PLAYED_LENGTH] = pc_played[i];
+    played[(w + i) % PLAYED_LENGTH] = pc_played[i] + sound[i]; /* also cancelled if loudspeakers play it */
   }
   audio_tap_write(dst, HALF); /* the display shows what you hear */
 
@@ -481,11 +493,15 @@ void DSP_IRQHandler(void)
     const float target = audio_mic_mute ? 0.0f : route.mic_to_usb;
     const float step = (target - gain) / (float)MIC_HOP;
     const float pc_step = (route.pc_to_usb - pc_gain) / (float)MIC_HOP;
+    /* The soundboard is heard even while the microphone is muted */
+    static float sound[MIC_HOP] SDRAM;
+    memset(sound, 0, sizeof sound);
+    soundboard_add(SOUND_TO_USB, sound, MIC_HOP, 32768.0f);
     for (uint32_t i = 0; i < MIC_HOP; i++, p++)
     {
       const float k = (float)i;
       const float x = (float)mic_block[i] * (gain + step * k) +
-                      (float)pc_mono[p % MIC_FIFO] * (pc_gain + pc_step * k);
+                      (float)pc_mono[p % MIC_FIFO] * (pc_gain + pc_step * k) + sound[i];
       mic_fifo[p % MIC_FIFO] = (int16_t)__SSAT(fast_round(x), 16);
     }
     gain = target;

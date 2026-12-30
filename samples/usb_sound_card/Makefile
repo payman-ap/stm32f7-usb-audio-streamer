@@ -38,7 +38,10 @@ $(OUT)/usb_sound_card.elf: $(OBJ) $(LD)
 	  -Wl,--no-warn-rwx-segments -Wl,-Map=$(OUT)/usb_sound_card.map $(OBJ) -lm -o $@
 
 # The sound processing with full optimisation; for the rest, -O2 is fast enough and smaller.
-$(OUT)/echo_cancel.c.o $(OUT)/mic_enhance.c.o $(OUT)/voice_fx.c.o $(OUT)/arm_%.c.o: FLAGS += -O3 -funroll-loops
+$(OUT)/echo_cancel.c.o $(OUT)/mic_enhance.c.o $(OUT)/voice_fx.c.o $(OUT)/soundboard.c.o $(OUT)/arm_%.c.o: FLAGS += -O3 -funroll-loops
+
+# Also when the file with your own recordings appears after the first build
+$(OUT)/sounds.c.o: $(wildcard Inc/sounds_local.h)
 
 # The DSP library does not include the chip header, so tell it about the FPU.
 $(OUT)/arm_%.o: FLAGS += -D__FPU_PRESENT=1

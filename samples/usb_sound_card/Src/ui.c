@@ -11,6 +11,7 @@
 #include "main.h"
 #include "media_button.h"
 #include "settings.h"
+#include "soundboard.h"
 #include "stm32746g_discovery_lcd.h"
 #include "stm32746g_discovery_ts.h"
 #include "usbd_headset.h"
@@ -36,8 +37,6 @@ static uint16_t accent;
 #define PANEL_X 8
 #define PANEL_W 464 /* = WAVE_POINTS = 58 bars of 8 pixels */
 #define TAB_Y 238
-#define TAB_X(i) ((i) * LCD_W / PAGES)
-#define TAB_W (LCD_W / PAGES)
 
 typedef enum
 {
@@ -46,12 +45,13 @@ typedef enum
   PAGE_EQ,
   PAGE_EFFECTS,
   PAGE_MIC,
+  PAGE_FUN,
   PAGE_ROUTING,
   PAGE_SETTINGS,
   PAGES
 } page_t;
 static const char *const page_name[PAGES] = {"Home", "Media", "EQ", "Effects",
-                                              "Mic", "Routing", "Settings"};
+                                              "Mic", "Fun", "Routing", "Settings"};
 
 /* Two screen images in SDRAM: one is shown while the other is drawn. */
 static uint16_t *const frame_buf[2] = {(uint16_t *)0xC0000000, (uint16_t *)0xC0040000};
@@ -203,7 +203,9 @@ typedef enum
   HIT_TEST,
   HIT_RESET,
   HIT_PAD,
-  HIT_MEDIA_VOLUME, /* two choices */
+  HIT_VOICE_PAD,
+  HIT_SOUND, /* one per sound */
+  HIT_MEDIA_VOLUME = HIT_SOUND + SOUNDS_MAX, /* two choices */
   HIT_MEDIA_SEEK = HIT_MEDIA_VOLUME + 2, /* two choices */
   HIT_TAB = HIT_MEDIA_SEEK + 2, /* one per page */
   HIT_ROW = HIT_TAB + PAGES
@@ -303,6 +305,12 @@ static const row_t rows[] = {
 #define PAD_R 97
 #define PAD_ICONS 69
 
+#define FUN_Y 28 /* soundboard and voice pad */
+#define FUN_H 204
+#define SOUNDS_W 226
+#define VOICE_X 242
+#define VOICE_W 230
+
 #define EQ_Y 28
 #define EQ_H 144
 #define EQ_STEP_DB (EQ_H / 24) /* pixels per dB */
@@ -322,6 +330,7 @@ static const struct
   {PAGE_EQ, HIT_PRESET + 4, {228, 194, 55, 40}}, {PAGE_EQ, HIT_EQ_ON, {296, 194, 66, 40}},
   {PAGE_EQ, HIT_SOFT, {366, 194, 106, 40}},     {PAGE_MIC, HIT_TEST, {330, 176, 150, 58}},
   {PAGE_SETTINGS, HIT_RESET, {300, 204, 180, 31}},
+  {PAGE_FUN, HIT_VOICE_PAD, {VOICE_X, 24, 480 - VOICE_X, 211}},
   {PAGE_MEDIA, HIT_PAD, {138, 26, 204, 208}},
   {PAGE_MEDIA, HIT_MEDIA_VOLUME, {0, 52, 130, 38}},
   {PAGE_MEDIA, HIT_MEDIA_VOLUME + 1, {0, 90, 130, 38}},
@@ -510,24 +519,37 @@ static void draw_header(const ui_status_t *st)
   }
 }
 
+/* Left edge of a tab. Longer names get wider tabs. */
+static int tab_left(int i)
+{
+  int words = 0, before = 0;
+  for (int k = 0; k < PAGES; k++)
+  {
+    const int w = text_width(page_name[k], &font_medium);
+    words += w;
+    before += (k < i) ? w : 0;
+  }
+  return before + i * (LCD_W - words) / PAGES;
+}
+
 static void draw_tabs(void)
 {
   fill(0, TAB_Y - 3, LCD_W, LCD_H - TAB_Y + 3, COL_PANEL);
   for (int i = 0; i < PAGES; i++)
   {
     const bool on = (i == ui_page);
-    const int x = TAB_X(i);
+    const int x = tab_left(i), w = tab_left(i + 1) - x;
     uint16_t bg = COL_PANEL;
     if (on || ((int)pressed == HIT_TAB + i))
     {
       bg = COL_GRID;
-      round_rect(x + 1, TAB_Y, TAB_W - 2, 30, &disc_10, bg, COL_PANEL);
+      round_rect(x + 1, TAB_Y, w - 2, 30, &disc_10, bg, COL_PANEL);
       if (on)
       {
-        fill(x + 21, TAB_Y + 26, TAB_W - 42, 3, accent);
+        fill(x + w / 3, TAB_Y + 26, w - 2 * (w / 3), 3, accent);
       }
     }
-    text_centred(x + TAB_W / 2, TAB_Y + 7, page_name[i], &font_medium, on ? COL_TEXT : COL_DIM,
+    text_centred(x + w / 2, TAB_Y + 7, page_name[i], &font_medium, on ? COL_TEXT : COL_DIM,
                  bg);
   }
 }
@@ -838,6 +860,54 @@ static void draw_mic(const ui_status_t *st)
   text_centred(401, 191, s, &font_small, (test == VOICE_TEST_PLAY) ? COL_BACK : COL_TEXT, face);
 }
 
+/* The voice pad: finger position from -1 to 1, kept after the finger is lifted */
+static float voice_across, voice_up;
+
+static box_t sound_box(int i)
+{
+  const int columns = (sound_count > 4U) ? 2 : 1;
+  const int lines = ((int)sound_count + columns - 1) / columns;
+  const int w = SOUNDS_W / columns, h = FUN_H / lines;
+  return (box_t){(int16_t)(8 + (i % columns) * w), (int16_t)(FUN_Y + (i / columns) * h),
+                 (int16_t)w, (int16_t)h};
+}
+
+static void draw_fun(void)
+{
+  float progress;
+  const int playing = soundboard_playing(&progress);
+  for (int i = 0; i < (int)sound_count; i++)
+  {
+    const box_t b = sound_box(i);
+    const int w = b.w - 6, h = b.h - 6;
+    pill(b.x, b.y, w, h, sounds[i].name, i == playing, HIT_SOUND + i);
+    if (i == playing)
+    {
+      fill(b.x + 10, b.y + h - 10, w - 20, 3, mix(accent, COL_BACK, 5));
+      fill(b.x + 10, b.y + h - 10, (int)((float)(w - 20) * progress), 3, COL_BACK);
+    }
+  }
+
+  const int cx = VOICE_X + VOICE_W / 2, cy = FUN_Y + (FUN_H - 6) / 2;
+  round_rect(VOICE_X, FUN_Y, VOICE_W, FUN_H - 6, &disc_10, COL_PANEL, COL_BACK);
+  fill(cx, FUN_Y + 26, 1, FUN_H - 58, COL_GRID);
+  fill(VOICE_X + 42, cy, VOICE_W - 84, 1, COL_GRID);
+  text_centred(cx, FUN_Y + 6, "echo", &font_small, COL_DIM, COL_PANEL);
+  text_centred(cx, FUN_Y + FUN_H - 28, "robot", &font_small, COL_DIM, COL_PANEL);
+  text_centred(VOICE_X + 22, cy - 7, "deep", &font_small, COL_DIM, COL_PANEL);
+  text_centred(VOICE_X + VOICE_W - 22, cy - 7, "high", &font_small, COL_DIM, COL_PANEL);
+  if (pressed == HIT_VOICE_PAD)
+  {
+    big_disc(cx + (int)(voice_across * (float)(VOICE_W / 2 - 22)),
+             cy - (int)(voice_up * (float)(FUN_H / 2 - 25)), 18, accent, COL_PANEL);
+  }
+  else
+  {
+    big_disc(cx, cy, 18, COL_BUTTON, COL_PANEL);
+    text_centred(cx, cy + 26, "Hold and talk", &font_small, COL_TEXT, COL_PANEL);
+  }
+}
+
 static void draw_page(const analysis_result_t *a, const ui_status_t *st)
 {
   for (uint32_t i = 0; i < ROWS; i++)
@@ -864,6 +934,9 @@ static void draw_page(const analysis_result_t *a, const ui_status_t *st)
       break;
     case PAGE_MIC:
       draw_mic(st);
+      break;
+    case PAGE_FUN:
+      draw_fun();
       break;
     case PAGE_SETTINGS:
       text(12, 212, "Settings are saved automatically", &font_small, COL_DIM, COL_BACK);
@@ -906,6 +979,20 @@ static void touch_row(const row_t *r, int x, bool first)
   }
 }
 
+/* Position from the centre as -1 to 1; nothing happens close to the centre */
+static float pad_axis(int distance, int reach)
+{
+  const float v = (float)distance / (float)reach;
+  const float a = fminf((fabsf(v) - 0.12f) / 0.88f, 1.0f);
+  return (a <= 0.0f) ? 0.0f : ((v < 0.0f) ? -a : a);
+}
+
+static void touch_voice_pad(int x, int y)
+{
+  voice_across = pad_axis(x - (VOICE_X + VOICE_W / 2), VOICE_W / 2 - 22);
+  voice_up = pad_axis(FUN_Y + (FUN_H - 6) / 2 - y, FUN_H / 2 - 25);
+}
+
 /* Draws the equaliser curve with the finger */
 static void touch_eq(int x, int y, bool first)
 {
@@ -934,7 +1021,20 @@ static hit_t find_hit(int x, int y)
 {
   if (y >= TAB_Y - 3)
   {
-    return (hit_t)(HIT_TAB + ((x < 0) ? 0 : ((x >= LCD_W) ? PAGES - 1 : x * PAGES / LCD_W)));
+    int i = 0;
+    while ((i < PAGES - 1) && (x >= tab_left(i + 1)))
+    {
+      i++;
+    }
+    return (hit_t)(HIT_TAB + i);
+  }
+  for (int i = 0; (ui_page == PAGE_FUN) && (i < (int)sound_count); i++)
+  {
+    const box_t b = sound_box(i);
+    if (inside(&b, x, y))
+    {
+      return (hit_t)(HIT_SOUND + i);
+    }
   }
   for (uint32_t i = 0; i < sizeof areas / sizeof areas[0]; i++)
   {
@@ -971,6 +1071,13 @@ static void first_touch(void)
       settings_set((setting_t)(SET_EQ_BAND + b), presets[pressed - HIT_PRESET].db[b]);
     }
     settings_set(SET_EQ_ON, 1);
+    return;
+  }
+  if ((pressed >= HIT_SOUND) && (pressed < HIT_MEDIA_VOLUME))
+  {
+    float progress;
+    const int sound = (int)pressed - HIT_SOUND;
+    soundboard_play((soundboard_playing(&progress) == sound) ? -1 : sound);
     return;
   }
   if ((pressed >= HIT_MEDIA_VOLUME) && (pressed < HIT_TAB))
@@ -1128,7 +1235,7 @@ static bool button_is_down(void)
     800,  2,  3,   80,               /* bouncing contact: play or pause once */
   };
   static uint32_t i, elapsed;
-  if ((touch_checks_done < 39U) || (i >= sizeof ms / sizeof ms[0]))
+  if ((touch_checks_done < 43U) || (i >= sizeof ms / sizeof ms[0]))
   {
     return false;
   }
@@ -1211,6 +1318,10 @@ static void handle_touch(bool down, int x, int y)
   {
     touch_eq(x, y, first);
   }
+  else if (pressed == HIT_VOICE_PAD)
+  {
+    touch_voice_pad(x, y);
+  }
   else if (pressed >= HIT_ROW)
   {
     touch_row(&rows[pressed - HIT_ROW], x, first);
@@ -1285,6 +1396,8 @@ static void apply(const ui_status_t *st)
   static int16_t done[SET_COUNT];
   static bool started, done_mute;
   static bool route_mute; /* mute state in the last audio_configure */
+  static bool done_pad;
+  static float done_across, done_up;
 
   accent = colours[settings[SET_COLOUR]];
   audio_mic_mute = mic_is_off(st);
@@ -1294,7 +1407,13 @@ static void apply(const ui_status_t *st)
     audio_set_mute(mute);
     done_mute = mute;
   }
-  if (started && (mute == route_mute) && (memcmp(done, settings, sizeof done) == 0))
+  const bool pad = (pressed == HIT_VOICE_PAD);
+  const bool pad_same = (pad == done_pad) &&
+                        (!pad || ((voice_across == done_across) && (voice_up == done_up)));
+  done_pad = pad;
+  done_across = voice_across;
+  done_up = voice_up;
+  if (started && pad_same && (mute == route_mute) && (memcmp(done, settings, sizeof done) == 0))
   {
     return;
   }
@@ -1331,10 +1450,12 @@ static void apply(const ui_status_t *st)
   }
   const audio_route_t route = {
     .mic = {.method = (mic_method_t)settings[SET_METHOD],
-            .effect = (voice_effect_t)settings[SET_VOICE],
+            .effect = pad ? VOICE_PAD : (voice_effect_t)settings[SET_VOICE],
             .reduction_db = settings[SET_REDUCTION],
             .auto_level = settings[SET_AUTO_LEVEL],
-            .gain_db = settings[SET_GAIN]},
+            .gain_db = settings[SET_GAIN],
+            .pad_ratio = exp2f(voice_across), /* one octave each way */
+            .pad_strength = voice_up},
     .mic_to_usb = loudness(SET_MIC_TO_USB),
     .pc_to_usb = loudness(SET_PC_TO_USB),
     .mic_to_phones = loudness(SET_MIC_TO_PHONES),
@@ -1358,6 +1479,7 @@ static void apply(const ui_status_t *st)
 typedef struct
 {
   int16_t page, speaker_mute, mic_mute;
+  int16_t playing, across, up; /* sound + 1; voice pad in percent */
   uint16_t volume_reg, mute_reg, treble_reg;
   int16_t value[SET_COUNT];
 } touch_check_t;
@@ -1374,26 +1496,30 @@ static const struct
   {90, 210, 90, 210, 2},    /* preset Bass */
   {31, 64, 449, 136, 4},    /* draw a line from +6 at the left to -6 at the right */
   {420, 210, 420, 210, 2},  /* soft treble off */
-  {240, 255, 240, 255, 2},  /* tab Effects */
+  {199, 255, 199, 255, 2},  /* tab Effects */
   {184, 43, 292, 43, 3},    /* reverb 50 % */
   {440, 136, 440, 136, 2},  /* night mode */
   {270, 168, 270, 168, 2},  /* voice High */
   {355, 202, 355, 202, 2},  /* second row: voice Cave */
-  {309, 255, 309, 255, 2},  /* tab Mic */
+  {257, 255, 257, 255, 2},  /* tab Mic */
   {430, 43, 430, 43, 2},    /* method Focus */
   {440, 123, 440, 123, 2},  /* automatic level off */
   {184, 153, 292, 153, 3},  /* manual gain 18 dB */
-  {377, 255, 377, 255, 2},  /* tab Routing */
+  {302, 255, 302, 255, 2},  /* tab Fun */
+  {40, 50, 40, 50, 2},      /* first sound */
+  {357, 127, 450, 205, 4},  /* voice pad: to high and robot */
+  {40, 50, 40, 50, 2},      /* the sound again: stop */
+  {362, 255, 362, 255, 2},  /* tab Routing */
   {200, 105, 400, 105, 3},  /* PC to USB mic 100 % */
   {460, 205, 460, 205, 2},  /* swap left and right */
-  {446, 255, 446, 255, 2},  /* tab Settings */
+  {440, 255, 440, 255, 2},  /* tab Settings */
   {440, 43, 440, 43, 2},    /* waveform on */
   {230, 177, 230, 177, 2},  /* colour Blue */
   {400, 214, 400, 214, 2},  /* reset: first tap changes nothing */
   {400, 214, 400, 214, 2},  /* reset: second tap */
-  {34, 255, 34, 255, 2},    /* tab Home */
+  {31, 255, 31, 255, 2},    /* tab Home */
   {322, 178, 322, 178, 2},  /* microphone back on */
-  {103, 255, 103, 255, 2},  /* tab Media */
+  {93, 255, 93, 255, 2},  /* tab Media */
   {60, 108, 60, 108, 2},    /* volume of the board */
   {240, 62, 240, 62, 2},    /* joystick up */
   {240, 131, 240, 200, 4},  /* dragged from the centre down */
@@ -1419,7 +1545,10 @@ static bool scripted_finger(int *x, int *y)
   }
   if (image > (uint32_t)script[n].images) /* released, and applied one image ago */
   {
+    float progress;
     touch_check_t c = {(int16_t)ui_page, ui_speaker_mute, ui_mic_mute,
+                       (int16_t)(soundboard_playing(&progress) + 1),
+                       (int16_t)lroundf(100.0f * voice_across), (int16_t)lroundf(100.0f * voice_up),
                        (uint16_t)AUDIO_IO_Read(AUDIO_I2C_ADDRESS, 0x1C),
                        (uint16_t)AUDIO_IO_Read(AUDIO_I2C_ADDRESS, 0x420),
                        (uint16_t)AUDIO_IO_Read(AUDIO_I2C_ADDRESS, 0x480), {0}};

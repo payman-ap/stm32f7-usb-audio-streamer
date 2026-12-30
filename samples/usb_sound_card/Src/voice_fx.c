@@ -34,6 +34,12 @@ static uint32_t noise_state = 1;
 static float room[ROOM] EXTERNAL;
 static uint32_t room_pos;
 
+typedef struct
+{
+  float ratio, strength;
+} pad_t;
+static pad_t pad_now, pad_target;
+
 static void clear_state(void)
 {
   line_filled = 0;
@@ -43,10 +49,12 @@ static void clear_state(void)
   room_pos = 0;
   memset(copy_last, 0, sizeof copy_last);
   low = 0.0f;
+  pad_now = pad_target;
 }
 
 void voice_fx_init(void)
 {
+  pad_target = (pad_t){1.0f, 0.0f};
   clear_state();
   line_pos = 0;
   noise_state = 1;
@@ -299,8 +307,69 @@ static void anonymous(float *x)
   }
 }
 
+/* Pitch and echo from the finger position. The robot part is in voice_fx_spectrum(). */
+static void pad(float *x)
+{
+  const float echo_from = 0.6f * fmaxf(pad_now.strength, 0.0f);
+  const float echo_step = (0.6f * fmaxf(pad_target.strength, 0.0f) - echo_from) / (float)N;
+  const float ratio_step = (pad_target.ratio - pad_now.ratio) / (float)N;
+  float echo = echo_from, ratio = pad_now.ratio;
+  for (uint32_t n = 0; n < N; n++)
+  {
+    echo += echo_step;
+    line_write(x[n] + echo * line_read(12000)); /* 250 ms */
+  }
+  const uint32_t first = line_pos - N + 1U; /* line_pos after the first sample */
+  const uint32_t filled = line_filled;
+  float correct = 0.0f;
+  for (uint32_t n = 0; n < N; n++)
+  {
+    if (n % RAMP == 0U)
+    {
+      /* At normal pitch the read positions would stand still, and two copies with different
+       * delays sound hollow. So move on slowly until only one of them is heard. */
+      const float off = phase[0] - 0.5f * floorf(2.0f * phase[0] + 0.5f);
+      const bool normal = fabsf(ratio - 1.0f) < 0.01f;
+      correct = normal ? fmaxf(-0.03f, fminf(0.03f, off * (PITCH_SPAN / (float)RAMP))) : 0.0f;
+    }
+    ratio += ratio_step;
+    const heads_t h = pitch_heads(ratio + correct, &phase[0]);
+    float sum = 0.0f;
+    for (uint32_t i = 0; i < 2U; i++)
+    {
+      const uint32_t whole = (uint32_t)h.delay[i];
+      if (whole + N <= filled + n) /* recorded since the pad was touched */
+      {
+        const float a = line[(first + n - whole) % LINE];
+        const float b = line[(first + n - whole - 1U) % LINE];
+        const float v = a + (h.delay[i] - (float)whole) * (b - a);
+        sum += (i == 0U) ? h.fade * v : (1.0f - h.fade) * v;
+      }
+    }
+    x[n] = sum;
+  }
+  pad_now = pad_target;
+}
+
+void voice_fx_pad(float ratio, float strength)
+{
+  pad_target = (pad_t){ratio, strength};
+}
+
 void voice_fx_spectrum(voice_effect_t effect, float *spectrum)
 {
+  if ((effect == VOICE_PAD) && (pad_target.strength < 0.0f))
+  {
+    const float robot = -pad_target.strength;
+    for (uint32_t k = 1; k < VOICE_FX_BINS; k++)
+    {
+      float *s = &spectrum[2U * k];
+      const float size = robot * sqrtf(s[0] * s[0] + s[1] * s[1]);
+      s[0] = (1.0f - robot) * s[0] + ((k % 2U) ? -size : size);
+      s[1] = (1.0f - robot) * s[1];
+    }
+    return;
+  }
   if ((effect != VOICE_ROBOT) && (effect != VOICE_WHISPER))
   {
     return;
@@ -373,6 +442,9 @@ void voice_fx_run(voice_effect_t effect, float *x)
       break;
     case VOICE_ANONYMOUS:
       anonymous(x);
+      break;
+    case VOICE_PAD:
+      pad(x);
       break;
     default:
       break; /* only in the frequency domain, or nothing */

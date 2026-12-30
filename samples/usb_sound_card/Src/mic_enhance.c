@@ -377,6 +377,10 @@ void mic_enhance_run(const int16_t *in, int16_t *out, const mic_config_t *config
     blocks++;
   }
 
+  if (config->effect == VOICE_PAD)
+  {
+    voice_fx_pad(config->pad_ratio, config->pad_strength);
+  }
   voice_fx_spectrum(config->effect, out_spec);
   real_fft_inverse(out_spec, work);
   for (uint32_t n = 0; n < MIC_HOP; n++)

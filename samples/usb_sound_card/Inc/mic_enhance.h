@@ -43,6 +43,7 @@ typedef struct
   float reduction_db; /* most noise reduction, e.g. 18 */
   bool auto_level;
   float gain_db;      /* used when auto_level is false */
+  float pad_ratio, pad_strength; /* only for VOICE_PAD, see voice_fx_pad() */
 } mic_config_t;
 
 typedef struct

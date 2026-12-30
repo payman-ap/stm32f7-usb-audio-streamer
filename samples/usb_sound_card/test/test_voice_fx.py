@@ -10,7 +10,7 @@ from scipy.io import wavfile
 from scipy.signal import resample_poly
 
 FS, HOP = 48000, 512
-NORMAL, DEEP, HIGH, ROBOT, RADIO, WHISPER, ALIEN, MONSTER, CHOIR, CAVE, ANONYMOUS = range(11)
+NORMAL, DEEP, HIGH, ROBOT, RADIO, WHISPER, ALIEN, MONSTER, CHOIR, CAVE, ANONYMOUS, PAD = range(12)
 folder = Path(sys.argv[1])
 dll = ctypes.CDLL(str(folder / "host.dll"))
 ptr = lambda a: a.ctypes.data_as(ctypes.c_void_p)
@@ -88,6 +88,36 @@ check("anonymous", min(level) > -15 and alone < -40,
       "240 Hz became 120, 168 and 176 Hz (" + ", ".join(f"{v:.0f}" for v in level) + f" dB); Deep has {alone:.0f} dB at 120 Hz")
 y = effect(ANONYMOUS, np.r_[tone(240), np.zeros(5 * FS)])
 check("anonymous, long pause", np.all(np.isfinite(y)) and np.abs(y[-FS:]).max() < 1e-6, "gets silent")
+
+def on_pad(x, ratio, strength):
+    dll.t_voice_init()
+    dll.t_pad(ctypes.c_float(ratio), ctypes.c_float(strength))
+    return effect(PAD, x, init=False)
+
+
+f = np.arange(100, 4000, 80)
+chord = sum(0.002 * np.sin(2 * np.pi * v * t + v) for v in f)
+a, b = lines(chord), lines(on_pad(chord, 1, 0))
+flat = 10 * np.log10(b[f] / a[f])
+check("pad, centre", np.abs(flat).max() < 0.2, f"every frequency within {np.abs(flat).max():.2f} dB: not hollow")
+for ratio in (0.5, 2.0):
+    z = lines(on_pad(tone(480), ratio, 0))
+    top = np.average(np.arange(100, 2000), weights=z[100:2000])
+    check(f"pad, pitch {ratio}", abs(top / (480 * ratio) - 1) < 0.02, f"480 Hz became {top:.0f} Hz")
+click = np.zeros(2 * FS)
+click[4800:4848] = 0.1
+y = np.abs(on_pad(click, 1, 1))
+size = [y[4800 + 12000 * i: 4800 + 12000 * i + 2400].max() for i in range(4)]
+check("pad, echo", np.allclose(np.array(size[1:]) / size[:-1], 0.6, atol=0.05), "repeats every 250 ms at 60 %")
+# Moving the finger must not click
+dll.t_voice_init()
+y = []
+for i in range(300):
+    dll.t_pad(ctypes.c_float(2 ** np.sin(i / 9)), ctypes.c_float(np.sin(i / 13)))
+    y.append(effect(PAD, 0.1 * np.sin(2 * np.pi * 200 * (np.arange(HOP) + i * HOP) / FS), init=False))
+y = np.concatenate(y)[4800:]
+jump = np.abs(np.diff(y)).max()
+check("pad, moving", np.isfinite(y).all() and jump < 0.02, f"largest step {jump:.4f}, a sine of 200 Hz has 0.0026")
 
 rate, s = wavfile.read(folder / "speech.wav")
 s = resample_poly(s.astype(float) / 32768, FS // np.gcd(FS, rate), rate // np.gcd(FS, rate))

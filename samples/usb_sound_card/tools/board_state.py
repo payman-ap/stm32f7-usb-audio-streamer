@@ -2,7 +2,7 @@
 as a PNG and prints the counters. With the self-test build it also checks the touches.
 
 Usage: python tools/board_state.py release|selftest <screen.png> [--page N] [--set NAME=VALUE ...]
---page opens a page first (0 Home ... 6 Settings), --set changes settings, e.g. REVERB=50.
+--page opens a page first (0 Home ... 7 Settings), --set changes settings, e.g. REVERB=50.
 """
 import argparse
 import glob
@@ -100,13 +100,14 @@ print("settings:", " ".join(f"{n}={now[i]}" for n, i in ids.items() if n != "COU
 if "touch_check" not in sym:
     sys.exit(0)
 LINE = [round(6 - 12 * i / 9) for i in range(10)]
-HOME, MEDIA, EQ, EFFECTS, MIC, ROUTING, SETTINGS = range(7)
+HOME, MEDIA, EQ, EFFECTS, MIC, FUN, ROUTING, SETTINGS = range(8)
 expected = [  # after each touch of the script in ui.c: page and what must be set
     (HOME, {"VOLUME": -11}), (HOME, {"VOLUME": -3}), (HOME, {"VOLUME": -30}),
     (HOME, {"speaker": 1}), (HOME, {"mic": 1}), (EQ, {}), (EQ, {"bands": [6, 5, 4, 2, 0, 0, 0, 0, 0, 0]}),
     (EQ, {"bands": LINE}), (EQ, {"SOFT_TREBLE": 0}), (EFFECTS, {}), (EFFECTS, {"REVERB": 50}),
     (EFFECTS, {"NIGHT": 1}), (EFFECTS, {"VOICE": 2}), (EFFECTS, {"VOICE": 9}), (MIC, {}), (MIC, {"METHOD": 5}),
-    (MIC, {"AUTO_LEVEL": 0}), (MIC, {"GAIN": 18}), (ROUTING, {}), (ROUTING, {"PC_TO_USB": 100}),
+    (MIC, {"AUTO_LEVEL": 0}), (MIC, {"GAIN": 18}),
+    (FUN, {}), (FUN, {"sound": 1}), (FUN, {"pad": (100, -100)}), (FUN, {"sound": 0}), (ROUTING, {}), (ROUTING, {"PC_TO_USB": 100}),
     (ROUTING, {"OUTPUT": 2}), (SETTINGS, {}), (SETTINGS, {"SHOW_WAVE": 1}), (SETTINGS, {"COLOUR": 1}),
     (SETTINGS, {}), (SETTINGS, {"reset": 1}), (HOME, {}), (HOME, {"mic": 0}),
     (MEDIA, {}), (MEDIA, {"MEDIA_VOLUME": 1}), (MEDIA, {"VOLUME": -12}), (MEDIA, {"VOLUME": -13}),
@@ -122,11 +123,12 @@ default = {"VOLUME": -13, "EQ_ON": 1, "SOFT_TREBLE": 1, "REVERB": 0, "WIDTH": 10
            "OUTPUT": 0, "SHOW_WAVE": 0, "SHOW_CPU": 1, "HOLD_TO_TALK": 0, "SLEEP": 0, "COLOUR": 0,
            "MEDIA_VOLUME": 0, "MEDIA_SEEK": 0, "ECHO": 1}
 state, bands, mute = dict(default), [0] * 10, {"speaker": 0, "mic": 0}
-size = 12 + 2 * count
+fun = {"sound": 0, "pad": (0, 0)}
+size = 18 + 2 * count
 done = get("touch_checks_done", "I")[0]
 good = 0
 for i, (page, change) in enumerate(expected[:done]):
-    c = get("touch_check", f"3h3H{count}h", size * i)
+    c = get("touch_check", f"6h3H{count}h", size * i)
     for k, v in change.items():
         if k == "bands":
             bands = v
@@ -134,19 +136,26 @@ for i, (page, change) in enumerate(expected[:done]):
             state, bands = dict(default), [0] * 10
         elif k in mute:
             mute[k] = v
+        elif k in fun:
+            fun[k] = v
         else:
             state[k] = v
-    v = c[6:]
+    if c[3:6] != (fun["sound"], *fun["pad"]):
+        wrong_fun = [f"sound and pad {c[3:6]}"]
+    else:
+        wrong_fun = []
+    v = c[9:]
     wrong = [f"{n}={v[ids[n]]} not {w}" for n, w in state.items() if v[ids[n]] != w]
     got = list(v[ids["EQ_BAND"]:ids["EQ_BAND"] + 10])
     if any(abs(p - q) > (1 if bands is LINE else 0) for p, q in zip(got, bands)):
         wrong.append(f"bands {got} not {bands}")
     if c[:3] != (page, mute["speaker"], mute["mic"]):
         wrong.append(f"page and mutes {c[:3]}")
+    wrong += wrong_fun
     regs = (0x40 | (state["VOLUME"] + 57), 0x200 if mute["speaker"] else 0x10,
             0x6319 if state["SOFT_TREBLE"] else 0x6318)
-    if (c[3] & 0x7F, c[4], c[5]) != regs:
-        wrong.append(f"codec registers {[hex(x) for x in c[3:6]]}")
+    if (c[6] & 0x7F, c[7], c[8]) != regs:
+        wrong.append(f"codec registers {[hex(x) for x in c[6:9]]}")
     good += not wrong
     if wrong:
         print(f"touch {i}: " + "; ".join(wrong))

@@ -1,5 +1,5 @@
-/* Screen and touch. Seven pages with a tab bar: Home, Media, EQ,
- * Effects, Mic, Routing, Settings.
+/* Screen and touch. Eight pages with a tab bar: Home, Media, EQ,
+ * Effects, Mic, Fun, Routing, Settings.
  * The blue button on the board controls the media player (media_button.h). */
 #ifndef UI_H
 #define UI_H

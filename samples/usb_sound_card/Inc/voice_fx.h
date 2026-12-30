@@ -22,10 +22,15 @@ typedef enum
   VOICE_CHOIR,      /* five copies with changing delays */
   VOICE_CAVE,       /* repeating echoes that get duller */
   VOICE_ANONYMOUS,  /* three lower copies, distorted, with a short metallic echo */
-  VOICE_EFFECTS
+  VOICE_EFFECTS,
+  VOICE_PAD = VOICE_EFFECTS /* controlled by voice_fx_pad(), never saved */
 } voice_effect_t;
 
 void voice_fx_init(void);
+
+/* For VOICE_PAD, before each block; changes are spread over the block.
+ * ratio: pitch, 0.5 to 2. strength: 0 to 1 adds an echo, 0 to -1 turns into a robot. */
+void voice_fx_pad(float ratio, float strength);
 
 /* First, in the frequency domain. spectrum: re, im pairs of a 1024-point FFT with 50 %
  * overlap; bin 0 is not used. */

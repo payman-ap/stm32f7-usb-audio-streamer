@@ -2,9 +2,9 @@
 
 A USB sound card with a touchscreen, running on the [STM32F746G-DISCO](https://www.st.com/en/evaluation-tools/32f746gdiscovery.html) board. Windows sees it as a loudspeaker, a microphone and a media keyboard, with no driver to install.
 
-![Six pages of the user interface](docs/images/pages.png)
+![The eight pages of the user interface](docs/images/pages.png)
 
-*Home, Media, EQ, Effects, Mic and Routing, read from the board's display memory.*
+*Home, Media, EQ, Effects, Mic, Fun, Routing and Settings, read from the board's display memory.*
 
 ## Features
 
@@ -12,6 +12,8 @@ A USB sound card with a touchscreen, running on the [STM32F746G-DISCO](https://w
 - **Microphone:** two onboard microphones, combined and cleaned up by a choice of methods, from simple beamforming to log-spectral noise reduction
 - **Echo cancellation:** a frequency-domain Kalman filter per microphone, for calls with loudspeakers
 - **Voice effects** that work in every program: deep, high, robot, radio, whisper, alien, monster, choir, cave and anonymous
+- **Voice pad:** drag a finger while talking to change the pitch and add an echo or a robot voice
+- **Soundboard:** short sounds for calls, heard by the others and in your headphones, even while the microphone is muted
 - **Routing:** hear your own voice in the headphones, or mix the PC sound into the USB microphone
 - **Media control:** play, skip and change the volume with a joystick on the touchscreen or with the blue button
 - **Display:** live spectrum, waveform, microphone level and direction, and processor load
@@ -44,7 +46,7 @@ Playback runs in 2 ms blocks at high interrupt priority. The microphone path wor
 | --- | --- |
 | PC to board and back, digital loopback | 864,000 samples, none different |
 | Microphone processing | at most 7.4 ms of every 10.7 ms with the default settings |
-| Microphone processing with everything on | at most 9.3 ms with any voice effect, no gaps |
+| Microphone processing with everything on | at most 9.5 ms with any voice effect, 10.3 ms while a sound plays too; no gaps |
 | Processor load while playing and recording | 79 % |
 | Echo filter, simulated echo on the board | 25 dB lower |
 | Echo filter in simulated rooms, on the PC | 14 to 27 dB lower; 36 to 51 dB with noise reduction |
@@ -69,6 +71,16 @@ cd samples/usb_sound_card
 Loading replaces the program on the board. Save the factory demo with STM32CubeProgrammer first if you want to keep it. The last flash sector (256 KB) is used for the settings.
 
 Then connect the USB FS socket (CN13) to the PC and headphones to CN10. In Windows, choose **STM32 Audio Board** as the output and input device.
+
+### Your own sounds
+
+Three sounds are included. Put up to five recordings (mp3, m4a or wav, up to 5 s) into `samples/usb_sound_card/sounds/`, named like `1 Applause.mp3`, then build again after:
+
+```powershell
+python tools/make_sounds.py
+```
+
+A second of sound takes about 6 to 8 KB of flash. Git ignores this folder, because most recordings may not be published.
 
 ## Tests
 
