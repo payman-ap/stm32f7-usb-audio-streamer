@@ -10,7 +10,7 @@ from scipy.io import wavfile
 from scipy.signal import resample_poly
 
 FS, HOP = 48000, 512
-NORMAL, DEEP, HIGH, ROBOT, RADIO, WHISPER, ALIEN, MONSTER, CHOIR, CAVE, UNDERWATER = range(11)
+NORMAL, DEEP, HIGH, ROBOT, RADIO, WHISPER, ALIEN, MONSTER, CHOIR, CAVE, ANONYMOUS = range(11)
 folder = Path(sys.argv[1])
 dll = ctypes.CDLL(str(folder / "host.dll"))
 ptr = lambda a: a.ctypes.data_as(ctypes.c_void_p)
@@ -80,15 +80,14 @@ effect(CAVE, click[:HOP * 20])
 mixed = effect(CHOIR, np.zeros(FS), init=False)
 check("change", not np.any(mixed), "no sound of the previous effect is left after a change")
 
-rng = np.random.default_rng(2)
-hiss = 0.01 * rng.standard_normal(4 * FS)
-z0, z = lines(hiss), lines(effect(UNDERWATER, hiss))
-gain = lambda a, b: 10 * np.log10(z[a:b].sum() / z0[a:b].sum())
-check("underwater", gain(100, 300) > -6 and gain(3000, 20000) < -45,
-      f"100 to 300 Hz {gain(100, 300):.0f} dB, above 3 kHz {gain(3000, 20000):.0f} dB")
-y = effect(UNDERWATER, np.r_[hiss, np.zeros(20 * FS)])
-check("underwater, long pause", np.all(np.isfinite(y)) and np.abs(y[-FS:]).max() < 1e-5, "stays stable and gets silent")
-check("underwater, silence", not np.any(effect(UNDERWATER, np.zeros(2 * FS))), "no bubbles without a voice")
+z = lines(effect(ANONYMOUS, tone(240)))
+level = [10 * np.log10(z[f0 - 1:f0 + 2].max() / z[:400].max()) for f0 in (120, 168, 176)]
+deep = lines(effect(DEEP, tone(240)))
+alone = 10 * np.log10(deep[119:122].max() / deep[:400].max())
+check("anonymous", min(level) > -15 and alone < -40,
+      "240 Hz became 120, 168 and 176 Hz (" + ", ".join(f"{v:.0f}" for v in level) + f" dB); Deep has {alone:.0f} dB at 120 Hz")
+y = effect(ANONYMOUS, np.r_[tone(240), np.zeros(5 * FS)])
+check("anonymous, long pause", np.all(np.isfinite(y)) and np.abs(y[-FS:]).max() < 1e-6, "gets silent")
 
 rate, s = wavfile.read(folder / "speech.wav")
 s = resample_poly(s.astype(float) / 32768, FS // np.gcd(FS, rate), rate // np.gcd(FS, rate))
@@ -127,7 +126,7 @@ check("whisper", periodic(y) < 0.6 * periodic(normal) and match > 0.7,
 # Speech through every effect: level and limits
 base = np.sqrt(np.mean(normal**2))
 for name, e in (("deep", DEEP), ("high", HIGH), ("robot", ROBOT), ("radio", RADIO), ("whisper", WHISPER), ("alien", ALIEN),
-                ("monster", MONSTER), ("choir", CHOIR), ("cave", CAVE), ("underwater", UNDERWATER)):
+                ("monster", MONSTER), ("choir", CHOIR), ("cave", CAVE), ("anonymous", ANONYMOUS)):
     y = whole(e, s)
     level = 20 * np.log10(np.sqrt(np.mean(y**2)) / base)
     check(f"{name}, speech", np.all(np.isfinite(y)) and abs(level) < 16, f"level {level:+.0f} dB before the level control")

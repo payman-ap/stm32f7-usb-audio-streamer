@@ -26,16 +26,23 @@ static uint32_t line_filled;
 static voice_effect_t last_effect;
 static float phase[6]; /* slow oscillators, 0 to 1 */
 static float filter[4][2];
-static float envelope, low;
+static float low;
+static float copy_last[3];
 static uint32_t noise_state = 1;
-static float bubble_level, bubble_phase, bubble_hz;
+
+#define ROOM 432U /* 9 ms */
+static float room[ROOM] EXTERNAL;
+static uint32_t room_pos;
 
 static void clear_state(void)
 {
   line_filled = 0;
   memset(phase, 0, sizeof phase);
   memset(filter, 0, sizeof filter);
-  envelope = low = bubble_level = bubble_phase = 0.0f;
+  memset(room, 0, sizeof room);
+  room_pos = 0;
+  memset(copy_last, 0, sizeof copy_last);
+  low = 0.0f;
 }
 
 void voice_fx_init(void)
@@ -139,15 +146,54 @@ static float run_section(const section_t *s, float x, float *z)
 /* Pitch change with two moving read positions in the delay line. Each fades out before it
  * jumps back, while the other is at full level. */
 #define PITCH_SPAN 1200.0f /* 25 ms */
-static float pitch(float x, float ratio, float *p)
+typedef struct
 {
-  line_write(x);
+  float delay[2], fade; /* fade: share of the first position */
+} heads_t;
+
+static heads_t pitch_heads(float ratio, float *p)
+{
   *p += (1.0f - ratio) * (1.0f / PITCH_SPAN);
   *p += (*p < 0.0f) ? 1.0f : ((*p >= 1.0f) ? -1.0f : 0.0f);
   const float q = (*p >= 0.5f) ? *p - 0.5f : *p + 0.5f;
-  const float fade = 1.0f - fabsf(2.0f * *p - 1.0f);
-  return fade * line_between(2.0f + *p * PITCH_SPAN) +
-         (1.0f - fade) * line_between(2.0f + q * PITCH_SPAN);
+  return (heads_t){{2.0f + *p * PITCH_SPAN, 2.0f + q * PITCH_SPAN},
+                   1.0f - fabsf(2.0f * *p - 1.0f)};
+}
+
+static float pitch(float x, float ratio, float *p)
+{
+  line_write(x);
+  const heads_t h = pitch_heads(ratio, p);
+  return h.fade * line_between(h.delay[0]) + (1.0f - h.fade) * line_between(h.delay[1]);
+}
+
+/* Adds a copy with another pitch to y. The block is already in the delay line. One copy at
+ * a time for the whole block is kinder to the small data cache than all copies together.
+ * Only every second sample is calculated and the others are interpolated, so the result
+ * needs a low-pass well below 12 kHz. last: the previous value. */
+static void add_pitched(float *y, float gain, float ratio, float *p, float *last)
+{
+  const uint32_t first = line_pos - N + 1U; /* line_pos after the first sample */
+  const uint32_t filled = line_filled;      /* at the end of the block */
+  for (uint32_t n = 1; n < N; n += 2U)
+  {
+    const heads_t h = pitch_heads(2.0f * ratio - 1.0f, p); /* moves twice as far */
+    float sum = 0.0f;
+    for (uint32_t i = 0; i < 2U; i++)
+    {
+      const uint32_t whole = (uint32_t)h.delay[i];
+      if (whole + N <= filled + n) /* recorded since the effect was chosen */
+      {
+        const float a = line[(first + n - whole) % LINE];
+        const float b = line[(first + n - whole - 1U) % LINE];
+        const float v = a + (h.delay[i] - (float)whole) * (b - a);
+        sum += (i == 0U) ? h.fade * v : (1.0f - h.fade) * v;
+      }
+    }
+    y[n - 1U] += 0.5f * gain * (*last + sum);
+    y[n] += gain * sum;
+    *last = sum;
+  }
 }
 
 static void radio(float *x)
@@ -229,32 +275,27 @@ static void cave(float *x)
   }
 }
 
-static void underwater(float *x)
+static void anonymous(float *x)
 {
-  section_t lower = {0};
-  ramp_t wobble = {0};
+  const section_t high = butterworth(0.0052361f, true);  /* 80 Hz */
+  const section_t lower = butterworth(0.3057307f, false); /* 4.5 kHz */
   for (uint32_t n = 0; n < N; n++)
   {
-    if (n % RAMP == 0U)
-    {
-      lower = butterworth(0.0393f + 0.0164f * ramp(&phase[0], 0.7f).value, false); /* 350 to 850 Hz */
-      wobble = ramp(&phase[1], 3.1f);
-    }
     line_write(x[n]);
-    float y = line_between(100.0f + 60.0f * ramp_next(&wobble)); /* 2.4 % */
-    y = run_section(&lower, y, filter[0]);
-    y = run_section(&lower, y, filter[1]);
-
-    /* Bubbles while you talk: short tones that rise and fade */
-    envelope += ((fabsf(y) > envelope) ? 0.01f : 0.0002f) * (fabsf(y) - envelope);
-    if ((bubble_level < 0.05f * envelope) && (noise() % 9000U == 0U))
-    {
-      bubble_level = 1.6f * envelope;
-      bubble_hz = 350.0f + (float)(noise() % 500U);
-    }
-    bubble_hz = fminf(bubble_hz * 1.00022f, 2500.0f); /* 3.5 times higher as it fades */
-    bubble_level *= 0.9994f;
-    x[n] = y + bubble_level * oscillator(&bubble_phase, bubble_hz);
+    x[n] = 0.0f;
+  }
+  /* The voice, the same slightly out of tune, and an octave below the original */
+  add_pitched(x, 1.0f, 0.70f, &phase[0], &copy_last[0]);
+  add_pitched(x, 0.7f, 0.735f, &phase[1], &copy_last[1]);
+  add_pitched(x, 0.6f, 0.5f, &phase[2], &copy_last[2]);
+  for (uint32_t n = 0; n < N; n++)
+  {
+    const float dirty = 0.1f * clip(12.0f * run_section(&high, x[n], filter[0]));
+    /* A short echo that repeats: the sound of a small hard room */
+    float *old = &room[room_pos];
+    room_pos = (room_pos + 1U) % ROOM;
+    *old = dirty + 0.42f * *old;
+    x[n] = run_section(&lower, *old, filter[1]);
   }
 }
 
@@ -330,8 +371,8 @@ void voice_fx_run(voice_effect_t effect, float *x)
     case VOICE_CAVE:
       cave(x);
       break;
-    case VOICE_UNDERWATER:
-      underwater(x);
+    case VOICE_ANONYMOUS:
+      anonymous(x);
       break;
     default:
       break; /* only in the frequency domain, or nothing */

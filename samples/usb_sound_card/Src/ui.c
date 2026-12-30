@@ -241,7 +241,7 @@ typedef struct
 } row_t;
 
 static const char *const voice_names[] = {"Normal", "Deep", "High", "Robot", "Radio",
-                                         "Whisper", "Alien", "Monster", "Choir", "Cave", "Water"};
+                                         "Whisper", "Alien", "Monster", "Choir", "Cave", "Anonymous"};
 static const char *const method_names[] = {"Off", "Beam", "Subtract", "Wiener", "Clear", "Focus"};
 static const char *const method_help[] = {
   "No processing: the average of both microphones",
@@ -403,6 +403,25 @@ static void slider(int x, int y, int w, int pos, uint16_t color, uint16_t knob)
   mask_at(&disc_7, x + pos, y, knob, COL_BACK);
 }
 
+/* Left edge of a button in a row of choices. The buttons share the width equally; in the
+ * second row of voices, longer words get wider buttons. */
+static int choice_left(const row_t *r, int i)
+{
+  const int width = LCD_W - 8 - r->x;
+  if (r->first == 0U)
+  {
+    return r->x + i * (width / r->count);
+  }
+  int words = 0, before = 0;
+  for (int k = 0; k < r->count; k++)
+  {
+    const int w = text_width(r->names[k], &font_small);
+    words += w;
+    before += (k < i) ? w : 0;
+  }
+  return r->x + before + i * (width - words) / r->count;
+}
+
 static void draw_row(const row_t *r)
 {
   const setting_range_t *range = &setting_range[r->setting];
@@ -432,10 +451,10 @@ static void draw_row(const row_t *r)
   }
   else
   {
-    const int w = (LCD_W - 8 - r->x) / r->count;
     for (int i = 0; i < r->count; i++)
     {
-      pill(r->x + i * w, r->y, w - 6, ROW_H, r->names[i], i + r->first == value, HIT_NONE - 1);
+      const int left = choice_left(r, i);
+      pill(left, r->y, choice_left(r, i + 1) - left - 6, ROW_H, r->names[i], i + r->first == value, HIT_NONE - 1);
     }
   }
 }
@@ -878,7 +897,12 @@ static void touch_row(const row_t *r, int x, bool first)
   }
   else if (first && (x >= r->x))
   {
-    settings_set(r->setting, r->first + (x - r->x) * r->count / (LCD_W - 8 - r->x));
+    int i = 0;
+    while ((i < r->count - 1) && (x >= choice_left(r, i + 1)))
+    {
+      i++;
+    }
+    settings_set(r->setting, r->first + i);
   }
 }
 

@@ -21,7 +21,7 @@ typedef enum
   VOICE_MONSTER,    /* 40 % lower, distorted and growling */
   VOICE_CHOIR,      /* five copies with changing delays */
   VOICE_CAVE,       /* repeating echoes that get duller */
-  VOICE_UNDERWATER, /* moving low-pass, wobbling pitch and bubbles */
+  VOICE_ANONYMOUS,  /* three lower copies, distorted, with a short metallic echo */
   VOICE_EFFECTS
 } voice_effect_t;
 
