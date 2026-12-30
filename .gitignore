@@ -22,3 +22,6 @@ __pycache__/
 
 # Factory firmware copy (ST software, local only)
 backup/
+
+# Added if CubeIDE opens the whole repository as a project
+/.project
