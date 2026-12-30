@@ -1,4 +1,4 @@
-"""PC test of the joystick gestures. Usage: test_joystick.py <folder with joystick.dll>"""
+"""PC test of the joystick and button gestures. Usage: test_joystick.py <folder with joystick.dll>"""
 import ctypes
 import sys
 from pathlib import Path
@@ -46,4 +46,40 @@ keep = [dll.j_direction(50, 55, RIGHT), dll.j_direction(50, 55, DOWN), dll.j_dir
 good = got == want and keep == [RIGHT, DOWN, UP]
 ok &= good
 print(f"{'PASS' if good else 'FAIL'}  directions of the finger")
+
+
+def button(name, ms, want):
+    """ms: lengths of down, up, down, ... in milliseconds; called every 1 ms"""
+    global now, ok
+    got = []
+    for i, length in enumerate((*ms, 1000) if len(ms) % 2 else (*ms[:-1], ms[-1] + 1000)):
+        for _ in range(length):
+            now += 1
+            a = dll.j_button(i % 2 == 0, now)
+            got += [names[a]] if a else []
+    ok &= got == want
+    print(f"{'PASS' if got == want else 'FAIL'}  button {name}: {got}" + ("" if got == want else f", expected {want}"))
+
+
+now += 5000
+button("once", [80], ["play"])
+button("once, slowly", [400], ["play"])
+button("twice", [80, 120, 80], ["next"])
+button("twice, very fast", [30, 30, 30], ["next"])
+button("twice, 300 ms apart", [80, 300, 80], ["next"])
+button("twice, 500 ms apart", [80, 500, 80], ["play", "play"])
+button("three times", [80, 120, 80, 120, 80], ["previous"])
+button("four times does nothing", [80, 120] * 3 + [80], [])
+button("held 1 s", [1000], ["vol+"] * 6)
+button("press, then held", [80, 120, 1000], ["vol-"] * 6)
+button("two presses, then held", [80, 120, 80, 120, 1000], ["forward"] * 3)
+button("three presses, then held", [80, 120] * 3 + [1000], ["back"] * 3)
+button("bouncing contact", [2, 3, 1, 2, 80, 2, 3, 1], ["play"])
+button("held, then once", [700, 500, 80], ["vol+"] * 3 + ["play"])
+now = 2**32 - 100  # the millisecond counter starts again from 0 after 49 days
+dll.j_button(0, now)
+got = [dll.j_button(int(30 <= i < 130), (now + i) % 2**32) for i in range(1000)]
+good = [names[a] for a in got if a] == ["play"]
+ok &= good
+print(f"{'PASS' if good else 'FAIL'}  button while the clock wraps around")
 sys.exit(0 if ok else 1)

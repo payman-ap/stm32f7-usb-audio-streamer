@@ -1,6 +1,6 @@
 /* Screen and touch. Seven pages with a tab bar: Home, Media, EQ,
  * Effects, Mic, Routing, Settings.
- * The blue button on the board switches the microphone (or talks while held). */
+ * The blue button on the board controls the media player (media_button.h). */
 #ifndef UI_H
 #define UI_H
 
@@ -22,6 +22,9 @@ typedef struct
 
 /* Starts the display, the external memory and the touchscreen. */
 int ui_init(void);
+
+/* Reads the blue button. Called every millisecond by the SysTick interrupt. */
+void ui_button_tick(void);
 
 /* Whether the next image shows the spectrum or waveform */
 bool ui_needs_analysis(void);

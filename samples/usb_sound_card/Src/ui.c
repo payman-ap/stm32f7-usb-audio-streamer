@@ -9,6 +9,7 @@
 #include "audio_io.h"
 #include "joystick.h"
 #include "main.h"
+#include "media_button.h"
 #include "settings.h"
 #include "stm32746g_discovery_lcd.h"
 #include "stm32746g_discovery_ts.h"
@@ -61,7 +62,7 @@ extern LTDC_HandleTypeDef hLtdcHandler; /* defined in ST's LCD driver */
 
 static bool touch_ok;
 static bool asleep;
-static bool talk_held; /* microphone button or blue button held down */
+static bool talk_held; /* microphone button on the screen held down */
 static bool reset_armed;
 
 /* Not static, so that a debugger can read and change them */
@@ -277,7 +278,7 @@ static const row_t rows[] = {
 
   {PAGE_SETTINGS, ROW_SWITCH, SET_SHOW_WAVE, 28, "Waveform on the Home page"},
   {PAGE_SETTINGS, ROW_SWITCH, SET_SHOW_CPU, 59, "CPU load in the top bar"},
-  {PAGE_SETTINGS, ROW_SWITCH, SET_HOLD_TO_TALK, 90, "Hold the mic button to talk"},
+  {PAGE_SETTINGS, ROW_SWITCH, SET_HOLD_TO_TALK, 90, "Hold the mic button on Home to talk"},
   {PAGE_SETTINGS, ROW_CHOICE, SET_SLEEP, 126, "Screen off", NULL, 0, 4, 112, sleep_names},
   {PAGE_SETTINGS, ROW_CHOICE, SET_COLOUR, 162, "Colour", NULL, 0, 4, 112, colour_names},
 };
@@ -443,9 +444,16 @@ static bool mic_is_off(const ui_status_t *st)
   return own || st->host_mic_mute;
 }
 
+static media_action_t last_action; /* shown for a moment in place of the title */
+static uint32_t last_action_ms;
+
 static void draw_header(const ui_status_t *st)
 {
-  text(PANEL_X, 5, "STM32 Audio Streamer", &font_medium, COL_TEXT, COL_BACK);
+  static const char *const action_names[] = {"", "Play / pause", "Next", "Previous", "Forward",
+                                             "Back", "Volume up", "Volume down"};
+  const bool show = (last_action != MEDIA_NONE) && (HAL_GetTick() - last_action_ms < 1500U);
+  text(PANEL_X, 5, show ? action_names[last_action] : "STM32 Audio Streamer", &font_medium,
+       show ? accent : COL_TEXT, COL_BACK);
   int x = PANEL_X + PANEL_W;
   if (settings[SET_SHOW_CPU])
   {
@@ -646,13 +654,9 @@ static void draw_home(const analysis_result_t *a, const ui_status_t *st)
 
 static joy_direction_t joystick;       /* where the finger pushes it now */
 static int stick_x, stick_y;           /* finger, relative to the centre */
-static media_action_t last_action;     /* shown for a moment */
-static uint32_t last_action_ms;
 
-static void draw_media(const ui_status_t *st)
+static void draw_media(void)
 {
-  static const char *const names[] = {"", "Play / pause", "Next", "Previous", "Forward",
-                                      "Back", "Volume up", "Volume down"};
   static const struct
   {
     joy_direction_t direction;
@@ -698,14 +702,12 @@ static void draw_media(const ui_status_t *st)
   text(362, 188, "Twice or hold:", &font_small, COL_DIM, COL_BACK);
   text(362, 204, "skip in the video", &font_small, COL_DIM, COL_BACK);
 
-  if (!st->connected)
-  {
-    text(12, 188, "USB not connected", &font_small, COL_OFF, COL_BACK);
-  }
-  else if ((last_action != MEDIA_NONE) && (HAL_GetTick() - last_action_ms < 1500U))
-  {
-    text(12, 186, names[last_action], &font_medium, accent, COL_BACK);
-  }
+  text(12, 140, "Blue button", &font_small, COL_TEXT, COL_BACK);
+  text(12, 156, "1x  play / pause", &font_small, COL_DIM, COL_BACK);
+  text(12, 171, "2x  next", &font_small, COL_DIM, COL_BACK);
+  text(12, 186, "3x  previous", &font_small, COL_DIM, COL_BACK);
+  text(12, 201, "Hold: volume up", &font_small, COL_DIM, COL_BACK);
+  text(12, 216, "1x + hold: down", &font_small, COL_DIM, COL_BACK);
 }
 
 static void draw_eq(void)
@@ -802,7 +804,7 @@ static void draw_page(const analysis_result_t *a, const ui_status_t *st)
       draw_home(a, st);
       break;
     case PAGE_MEDIA:
-      draw_media(st);
+      draw_media();
       break;
     case PAGE_EQ:
       draw_eq();
@@ -1007,7 +1009,7 @@ static void media_key(media_action_t action)
 /* The self-test must not control the user's programs. It only notes the actions, and
  * sends the PC harmless keys for test/media_keys.cpp: F24, which programs do not use, and
  * one step of volume down and up again. */
-volatile uint8_t media_log[16];
+volatile uint8_t media_log[48];
 volatile uint32_t media_count;
 static void media_do(media_action_t action)
 {
@@ -1031,6 +1033,16 @@ static void media_do(media_action_t action)
 #define media_do media_key
 #endif
 
+static void do_action(media_action_t action)
+{
+  if (action != MEDIA_NONE)
+  {
+    media_do(action);
+    last_action = action;
+    last_action_ms = HAL_GetTick();
+  }
+}
+
 static void update_joystick(bool on_pad, int x, int y)
 {
   if (on_pad)
@@ -1039,12 +1051,70 @@ static void update_joystick(bool on_pad, int x, int y)
     stick_y = y - PAD_Y;
   }
   joystick = on_pad ? joystick_direction(stick_x, stick_y, joystick) : JOY_NONE;
-  const media_action_t action = joystick_update(joystick, HAL_GetTick());
-  if (action != MEDIA_NONE)
+  do_action(joystick_update(joystick, HAL_GetTick()));
+}
+
+/* The blue button: the interrupt finds the actions, the main loop carries them out. */
+#define BUTTON_QUEUE 16U /* power of two */
+static volatile uint8_t button_queue[BUTTON_QUEUE];
+static volatile uint32_t button_wr, button_rd;
+static volatile bool button_ready;
+
+#ifdef SELF_TEST
+extern volatile uint32_t touch_checks_done;
+/* Presses of the button in milliseconds, played after the touches: down, up, down, ... */
+static bool button_is_down(void)
+{
+  static const uint16_t ms[] = {
+    1500, 80,                        /* play or pause */
+    800,  80, 120, 80,               /* next */
+    800,  60, 90,  60,  90,  60,     /* previous */
+    800,  700,                       /* volume up: at 450, 550 and 650 ms */
+    800,  80, 120, 600,              /* volume down twice */
+    800,  80, 120, 80,  120, 500,    /* forward once */
+    800,  80, 120, 80,  120, 80, 120, 700, /* back twice */
+    800,  2,  3,   80,               /* bouncing contact: play or pause once */
+  };
+  static uint32_t i, elapsed;
+  if ((touch_checks_done < 38U) || (i >= sizeof ms / sizeof ms[0]))
   {
-    media_do(action);
-    last_action = action;
-    last_action_ms = HAL_GetTick();
+    return false;
+  }
+  if (++elapsed >= ms[i])
+  {
+    elapsed = 0;
+    i++;
+  }
+  return (i % 2U) == 1U;
+}
+#else
+static bool button_is_down(void)
+{
+  return BSP_PB_GetState(BUTTON_KEY) != 0U;
+}
+#endif
+
+void ui_button_tick(void)
+{
+  if (!button_ready)
+  {
+    return;
+  }
+  const media_action_t action = media_button_update(button_is_down(), HAL_GetTick());
+  if ((action != MEDIA_NONE) && (button_wr - button_rd < BUTTON_QUEUE))
+  {
+    button_queue[button_wr % BUTTON_QUEUE] = (uint8_t)action;
+    button_wr++;
+  }
+}
+
+static void update_button(void)
+{
+  while (button_rd != button_wr)
+  {
+    const media_action_t action = (media_action_t)button_queue[button_rd % BUTTON_QUEUE];
+    button_rd++;
+    do_action(action);
   }
 }
 
@@ -1272,7 +1342,7 @@ static const struct
   {309, 131, 309, 131, 2},  /* right, */
   {309, 131, 309, 131, 2},  /* and a second time: forward */
   {171, 131, 171, 131, 2},  /* left once: previous, after a pause */
-  {309, 131, 309, 131, 21}, /* right held for 0.7 s: forward twice */
+  {309, 131, 309, 131, 23}, /* right held: forward twice, with images of 33 or 34 ms */
 };
 #define TOUCHES (sizeof script / sizeof script[0])
 volatile touch_check_t touch_check[TOUCHES];
@@ -1324,6 +1394,7 @@ int ui_init(void)
   /* Without touch the sound card still works, so this is not an error. */
   touch_ok = (BSP_TS_Init(LCD_W, LCD_H) == TS_OK);
   BSP_PB_Init(BUTTON_KEY, BUTTON_MODE_GPIO);
+  button_ready = true;
   return 0;
 }
 
@@ -1334,23 +1405,18 @@ bool ui_needs_analysis(void)
 
 void ui_update(const analysis_result_t *a, const ui_status_t *status)
 {
-  static bool button_was_down;
   int x = 0, y = 0;
 #ifdef SELF_TEST
   const bool down = scripted_finger(&x, &y);
 #else
   const bool down = finger(&x, &y);
 #endif
-  const bool button = (BSP_PB_GetState(BUTTON_KEY) != 0U);
-  const bool ignore = sleep_control(down || button);
+  /* The blue button also works while the screen is off, and leaves it off */
+  const bool ignore = sleep_control(down);
   handle_touch(down && !ignore, x, y);
-  talk_held = button || (pressed == HIT_MIC);
+  talk_held = (pressed == HIT_MIC);
+  update_button();
   update_joystick(pressed == HIT_PAD, x, y);
-  if (button && !button_was_down && !settings[SET_HOLD_TO_TALK])
-  {
-    ui_mic_mute = !ui_mic_mute;
-  }
-  button_was_down = button;
   apply(status);
   if (asleep)
   {

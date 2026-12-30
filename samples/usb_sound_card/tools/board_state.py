@@ -109,7 +109,10 @@ expected = [  # after each touch of the script in ui.c: page and what must be se
     (MEDIA, {}), (MEDIA, {"MEDIA_VOLUME": 1}), (MEDIA, {"VOLUME": -12}), (MEDIA, {"VOLUME": -13}),
     (MEDIA, {"MEDIA_SEEK": 1}), (MEDIA, {"MEDIA_VOLUME": 0}), *[(MEDIA, {})] * 5]
 actions = ["", "play", "next", "previous", "forward", "back", "vol+", "vol-"]
-expected_actions = ["vol+", "vol-", "play", "forward", "previous", "forward", "forward"]
+expected_actions = ["vol+", "vol-", "play", "forward", "previous", "forward", "forward",
+                    # blue button
+                    "play", "next", "previous", *["vol+"] * 3, *["vol-"] * 2, "forward",
+                    "back", "back", "play"]
 default = {"VOLUME": -13, "EQ_ON": 1, "SOFT_TREBLE": 1, "REVERB": 0, "WIDTH": 100, "CROSSFEED": 0,
            "NIGHT": 0, "VOICE": 0, "METHOD": 4, "REDUCTION": 18, "AUTO_LEVEL": 1, "GAIN": 20,
            "PC_TO_PHONES": 100, "MIC_TO_PHONES": 0, "PC_TO_USB": 0, "MIC_TO_USB": 100, "DUCK": 0,
@@ -145,5 +148,5 @@ for i, (page, change) in enumerate(expected[:done]):
     if wrong:
         print(f"touch {i}: " + "; ".join(wrong))
 print(f"touches: {good} of {len(expected)} right")
-log = [actions[i] for i in get("media_log", "16B")[:get("media_count", "I")[0]]]
-print("joystick:", "right" if log == expected_actions else f"WRONG, expected {expected_actions}", log)
+log = [actions[i] for i in get("media_log", "48B")[:get("media_count", "I")[0]]]
+print("joystick and button:", "right" if log == expected_actions else f"WRONG, expected {expected_actions}", log)
