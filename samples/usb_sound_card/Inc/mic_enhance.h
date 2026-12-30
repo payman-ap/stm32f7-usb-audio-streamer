@@ -18,6 +18,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "voice_fx.h"
+
 #define MIC_HOP 512U
 
 typedef enum
@@ -33,16 +35,6 @@ typedef enum
                    above and below, but not left and right */
   MIC_METHODS
 } mic_method_t;
-
-typedef enum
-{
-  VOICE_NORMAL,
-  VOICE_DEEP,  /* 25 % lower */
-  VOICE_HIGH,  /* 40 % higher */
-  VOICE_ROBOT, /* all phases equal: one constant pitch */
-  VOICE_RADIO, /* 300 to 3400 Hz with distortion */
-  VOICE_EFFECTS
-} voice_effect_t;
 
 typedef struct
 {

@@ -237,9 +237,11 @@ typedef struct
   uint8_t count;               /* choice */
   int16_t x;                   /* choice: left edge of the first button */
   const char *const *names;    /* choice */
+  uint8_t first;               /* choice: value of the first button, for a second row */
 } row_t;
 
-static const char *const voice_names[] = {"Normal", "Deep", "High", "Robot", "Radio"};
+static const char *const voice_names[] = {"Normal", "Deep", "High", "Robot", "Radio",
+                                         "Whisper", "Alien", "Monster", "Choir", "Cave", "Water"};
 static const char *const method_names[] = {"Off", "Beam", "Subtract", "Wiener", "Clear", "Focus"};
 static const char *const method_help[] = {
   "No processing: the average of both microphones",
@@ -262,7 +264,8 @@ static const row_t rows[] = {
   {PAGE_EFFECTS, ROW_SLIDER, SET_WIDTH, 59, "Stereo width", "%", 5},
   {PAGE_EFFECTS, ROW_SLIDER, SET_CROSSFEED, 90, "Crossfeed", "%", 5},
   {PAGE_EFFECTS, ROW_SWITCH, SET_NIGHT, 121, "Night mode: evens out loud and quiet"},
-  {PAGE_EFFECTS, ROW_CHOICE, SET_VOICE, 160, "My voice", NULL, 0, 5, 96, voice_names},
+  {PAGE_EFFECTS, ROW_CHOICE, SET_VOICE, 153, "My voice", NULL, 0, 5, 96, voice_names},
+  {PAGE_EFFECTS, ROW_CHOICE, SET_VOICE, 187, NULL, NULL, 0, 6, 8, voice_names + 5, 5},
 
   {PAGE_MIC, ROW_CHOICE, SET_METHOD, 28, NULL, NULL, 0, 6, 8, method_names},
   {PAGE_MIC, ROW_SLIDER, SET_REDUCTION, 78, "Noise reduction", "dB", 1},
@@ -432,7 +435,7 @@ static void draw_row(const row_t *r)
     const int w = (LCD_W - 8 - r->x) / r->count;
     for (int i = 0; i < r->count; i++)
     {
-      pill(r->x + i * w, r->y, w - 6, ROW_H, r->names[i], i == value, HIT_NONE - 1);
+      pill(r->x + i * w, r->y, w - 6, ROW_H, r->names[i], i + r->first == value, HIT_NONE - 1);
     }
   }
 }
@@ -837,10 +840,8 @@ static void draw_page(const analysis_result_t *a, const ui_status_t *st)
       draw_eq();
       break;
     case PAGE_EFFECTS:
-      text(12, 198, "Crossfeed: headphones sound more like loudspeakers in front of you",
+      text(12, 219, "Crossfeed: headphones sound more like loudspeakers in front of you",
            &font_small, COL_DIM, COL_BACK);
-      text(12, 214, "My voice: changes what others hear from your microphone", &font_small,
-           COL_DIM, COL_BACK);
       break;
     case PAGE_MIC:
       draw_mic(st);
@@ -877,7 +878,7 @@ static void touch_row(const row_t *r, int x, bool first)
   }
   else if (first && (x >= r->x))
   {
-    settings_set(r->setting, (x - r->x) * r->count / (LCD_W - 8 - r->x));
+    settings_set(r->setting, r->first + (x - r->x) * r->count / (LCD_W - 8 - r->x));
   }
 }
 
@@ -1103,7 +1104,7 @@ static bool button_is_down(void)
     800,  2,  3,   80,               /* bouncing contact: play or pause once */
   };
   static uint32_t i, elapsed;
-  if ((touch_checks_done < 38U) || (i >= sizeof ms / sizeof ms[0]))
+  if ((touch_checks_done < 39U) || (i >= sizeof ms / sizeof ms[0]))
   {
     return false;
   }
@@ -1352,7 +1353,8 @@ static const struct
   {240, 255, 240, 255, 2},  /* tab Effects */
   {184, 43, 292, 43, 3},    /* reverb 50 % */
   {440, 136, 440, 136, 2},  /* night mode */
-  {270, 175, 270, 175, 2},  /* voice High */
+  {270, 168, 270, 168, 2},  /* voice High */
+  {355, 202, 355, 202, 2},  /* second row: voice Cave */
   {309, 255, 309, 255, 2},  /* tab Mic */
   {430, 43, 430, 43, 2},    /* method Focus */
   {440, 123, 440, 123, 2},  /* automatic level off */

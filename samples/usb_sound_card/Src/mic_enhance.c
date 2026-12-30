@@ -5,6 +5,7 @@
 
 #include "fast_math.h"
 #include "real_fft.h"
+#include "voice_fx.h"
 
 #define N 1024U
 #define BINS (N / 2U) /* bin 0 (DC) is always zeroed; Nyquist is dropped */
@@ -14,10 +15,8 @@
 /* Large arrays go to SRAM on the board. */
 #ifdef _MSC_VER
 #define BIG
-#define EXTERNAL
 #else
 #define BIG __attribute__((section(".sram")))
-#define EXTERNAL __attribute__((section(".sdram"))) /* slower, for the voice effects */
 #endif
 
 #define MAX_DELAY 12        /* samples: microphones up to 8.5 cm apart */
@@ -58,13 +57,6 @@ static float echo_before[BINS] BIG; /* echo in the previous block */
 static float presence[BINS] BIG;
 static float prev_clean[BINS] BIG; /* gain^2 * |Y|^2 of the previous block */
 
-#define PITCH_LINE 2048U /* power of two */
-#define PITCH_SPAN 1200.0f /* 25 ms */
-static float pitch_line[PITCH_LINE] EXTERNAL;
-static uint32_t pitch_pos;
-static float pitch_phase;
-static float radio_state[2][2]; /* high-pass, low-pass */
-
 static float hp_b[3], hp_a[2], hp_state[2][2];
 static uint32_t blocks;
 static cplx steer[DELAY_STEPS][2]; /* exp(-j w tau) at the first bin, and per bin */
@@ -89,9 +81,7 @@ void mic_enhance_init(void)
   memset(presence, 0, sizeof presence);
   memset(prev_clean, 0, sizeof prev_clean);
   memset(hp_state, 0, sizeof hp_state);
-  memset(pitch_line, 0, sizeof pitch_line);
-  memset(radio_state, 0, sizeof radio_state);
-  pitch_phase = 0.0f;
+  voice_fx_init();
   memset(&mic_stats, 0, sizeof mic_stats);
   blocks = 0;
   focus_low = 1.0f;
@@ -192,56 +182,6 @@ static float find_delay(float *peak)
     offset = (q < 0.0f) ? 0.5f * (l - r) / q : 0.0f;
   }
   return 0.5f * ((float)best + offset) - (float)MAX_DELAY;
-}
-
-/* Pitch change with two moving read positions in a delay line. Each fades out before it
- * jumps back, while the other is at full level. */
-static void change_pitch(float *x, float ratio)
-{
-  for (uint32_t n = 0; n < MIC_HOP; n++)
-  {
-    pitch_line[pitch_pos % PITCH_LINE] = x[n];
-    pitch_phase += (1.0f - ratio) / PITCH_SPAN;
-    pitch_phase -= floorf(pitch_phase);
-    float sum = 0.0f;
-    for (uint32_t head = 0; head < 2U; head++)
-    {
-      float p = pitch_phase + 0.5f * (float)head;
-      p -= floorf(p);
-      const float delay = 1.0f + p * PITCH_SPAN;
-      const uint32_t whole = (uint32_t)delay;
-      const float part = delay - (float)whole;
-      const float a = pitch_line[(pitch_pos - whole) % PITCH_LINE];
-      const float b = pitch_line[(pitch_pos - whole - 1U) % PITCH_LINE];
-      const float fade = 1.0f - fabsf(2.0f * p - 1.0f);
-      sum += fade * (a + part * (b - a));
-    }
-    x[n] = sum;
-    pitch_pos++;
-  }
-}
-
-/* Second-order Butterworth section; tan = tan(pi f / fs) */
-static float butterworth(float x, float tan, bool high, float *z)
-{
-  const float d = 1.0f / (1.0f + 1.41421356f * tan + tan * tan);
-  const float b0 = high ? d : tan * tan * d;
-  const float b1 = high ? -2.0f * b0 : 2.0f * b0;
-  const float y = b0 * x + z[0];
-  z[0] = b1 * x - 2.0f * (tan * tan - 1.0f) * d * y + z[1];
-  z[1] = b0 * x - (1.0f - 1.41421356f * tan + tan * tan) * d * y;
-  return y;
-}
-
-static void radio(float *x)
-{
-  for (uint32_t n = 0; n < MIC_HOP; n++)
-  {
-    float y = butterworth(x[n], 0.0196375f, true, radio_state[0]); /* 300 Hz */
-    y *= 60.0f;
-    y = y / (1.0f + fabsf(y)); /* soft clipping, on purpose */
-    x[n] = 0.1f * butterworth(y, 0.2261f, false, radio_state[1]); /* 3400 Hz */
-  }
 }
 
 /* Gain for one bin from the power of noise and echo, before the lower limit */
@@ -424,13 +364,6 @@ void mic_enhance_run(const int16_t *in, int16_t *out, const mic_config_t *config
     const float floor_power = (noise_floor * noise_floor * noise[k] + ECHO_FLOOR * echo_now) /
                               (noise[k] + echo_now);
     gain = fmaxf(gain, sqrtf(floor_power));
-    if (config->effect == VOICE_ROBOT)
-    {
-      /* Same phase everywhere puts one pulse in the middle of each block: 94 per second */
-      out_spec[2U * k] = ((k & 1U) ? -gain : gain) * sqrtf(power);
-      out_spec[2U * k + 1U] = 0.0f;
-      continue;
-    }
     out_spec[2U * k] = gain * yr;
     out_spec[2U * k + 1U] = gain * yi;
   }
@@ -444,6 +377,7 @@ void mic_enhance_run(const int16_t *in, int16_t *out, const mic_config_t *config
     blocks++;
   }
 
+  voice_fx_spectrum(config->effect, out_spec);
   real_fft_inverse(out_spec, work);
   for (uint32_t n = 0; n < MIC_HOP; n++)
   {
@@ -452,18 +386,7 @@ void mic_enhance_run(const int16_t *in, int16_t *out, const mic_config_t *config
   }
 
   /* 6. Voice effect, then level */
-  if (config->effect == VOICE_DEEP)
-  {
-    change_pitch(block, 0.75f);
-  }
-  else if (config->effect == VOICE_HIGH)
-  {
-    change_pitch(block, 1.4f);
-  }
-  else if (config->effect == VOICE_RADIO)
-  {
-    radio(block);
-  }
+  voice_fx_run(config->effect, block);
 
   float sum = 1e-12f;
   for (uint32_t n = 0; n < MIC_HOP; n++)

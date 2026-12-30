@@ -1,0 +1,339 @@
+#include "voice_fx.h"
+
+#include <math.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "fast_math.h"
+
+#define FS 48000.0f
+#define N VOICE_FX_BLOCK
+
+#ifdef _MSC_VER
+#define EXTERNAL
+#else
+#define EXTERNAL __attribute__((section(".sdram")))
+#endif
+
+/* One delay line for all effects. Clearing 128 KB when the effect changes would take too
+ * long, so samples from before the change are read as zero instead. */
+#define LINE 32768U /* power of two: 0.68 s */
+static float line[LINE] EXTERNAL;
+static uint32_t line_pos; /* the newest sample is at line_pos - 1 */
+static uint32_t line_filled;
+
+static voice_effect_t last_effect;
+static float phase[6]; /* slow oscillators, 0 to 1 */
+static float filter[4][2];
+static float envelope, low;
+static uint32_t noise_state = 1;
+static float bubble_level, bubble_phase, bubble_hz;
+
+static void clear_state(void)
+{
+  line_filled = 0;
+  memset(phase, 0, sizeof phase);
+  memset(filter, 0, sizeof filter);
+  envelope = low = bubble_level = bubble_phase = 0.0f;
+}
+
+void voice_fx_init(void)
+{
+  clear_state();
+  line_pos = 0;
+  noise_state = 1;
+  last_effect = VOICE_NORMAL;
+}
+
+static uint32_t noise(void)
+{
+  noise_state = noise_state * 1664525U + 1013904223U;
+  return noise_state >> 8; /* 24 bits; the lowest ones are not random enough */
+}
+
+/* sin(2 pi p) for p from 0 to 1, error below 0.0011 */
+static float sine(float p)
+{
+  const float a = 2.0f * p - 1.0f;
+  const float y = -4.0f * a * (1.0f - fabsf(a));
+  return y * (0.775f + 0.225f * fabsf(y));
+}
+
+static float oscillator(float *p, float hz)
+{
+  *p += hz * (1.0f / FS);
+  *p -= (*p >= 1.0f) ? 1.0f : 0.0f;
+  return sine(*p);
+}
+
+/* For slow oscillators: calculated every RAMP samples, with a straight line in between */
+#define RAMP 32U
+typedef struct
+{
+  float value, step;
+} ramp_t;
+
+static ramp_t ramp(float *p, float hz)
+{
+  const float from = sine(*p);
+  *p += hz * ((float)RAMP / FS);
+  *p -= (*p >= 1.0f) ? 1.0f : 0.0f;
+  return (ramp_t){from, (sine(*p) - from) * (1.0f / (float)RAMP)};
+}
+
+static float ramp_next(ramp_t *r)
+{
+  r->value += r->step;
+  return r->value;
+}
+
+static void line_write(float x)
+{
+  line[line_pos % LINE] = x;
+  line_pos++;
+  line_filled += (line_filled < LINE);
+}
+
+/* delay in samples, from 1 */
+static float line_read(uint32_t delay)
+{
+  return (delay <= line_filled) ? line[(line_pos - delay) % LINE] : 0.0f;
+}
+
+static float line_between(float delay)
+{
+  const uint32_t whole = (uint32_t)delay;
+  const float a = line_read(whole), b = line_read(whole + 1U);
+  return a + (delay - (float)whole) * (b - a);
+}
+
+/* Soft clipping to -1 .. 1 */
+static float clip(float x)
+{
+  return x / (1.0f + fabsf(x));
+}
+
+/* Second-order Butterworth filter */
+typedef struct
+{
+  float b0, b1, a1, a2;
+} section_t;
+
+static section_t butterworth(float tan, bool high) /* tan(pi f / fs) */
+{
+  const float d = 1.0f / (1.0f + 1.41421356f * tan + tan * tan);
+  const float b0 = high ? d : tan * tan * d;
+  return (section_t){b0, high ? -2.0f * b0 : 2.0f * b0, 2.0f * (tan * tan - 1.0f) * d,
+                     (1.0f - 1.41421356f * tan + tan * tan) * d};
+}
+
+static float run_section(const section_t *s, float x, float *z)
+{
+  const float y = s->b0 * x + z[0];
+  z[0] = s->b1 * x - s->a1 * y + z[1];
+  z[1] = s->b0 * x - s->a2 * y;
+  return y;
+}
+
+/* Pitch change with two moving read positions in the delay line. Each fades out before it
+ * jumps back, while the other is at full level. */
+#define PITCH_SPAN 1200.0f /* 25 ms */
+static float pitch(float x, float ratio, float *p)
+{
+  line_write(x);
+  *p += (1.0f - ratio) * (1.0f / PITCH_SPAN);
+  *p += (*p < 0.0f) ? 1.0f : ((*p >= 1.0f) ? -1.0f : 0.0f);
+  const float q = (*p >= 0.5f) ? *p - 0.5f : *p + 0.5f;
+  const float fade = 1.0f - fabsf(2.0f * *p - 1.0f);
+  return fade * line_between(2.0f + *p * PITCH_SPAN) +
+         (1.0f - fade) * line_between(2.0f + q * PITCH_SPAN);
+}
+
+static void radio(float *x)
+{
+  const section_t high = butterworth(0.0196375f, true); /* 300 Hz */
+  const section_t lower = butterworth(0.2261f, false);  /* 3400 Hz */
+  for (uint32_t n = 0; n < N; n++)
+  {
+    const float y = run_section(&high, x[n], filter[0]);
+    x[n] = 0.1f * run_section(&lower, clip(60.0f * y), filter[1]);
+  }
+}
+
+static void alien(float *x)
+{
+  for (uint32_t n = 0; n < N; n++)
+  {
+    /* Every frequency f becomes f - 70 and f + 70 Hz, so harmonics no longer fit */
+    const float y = x[n] * oscillator(&phase[0], 70.0f);
+    line_write(y + 0.6f * line_read(240)); /* resonances every 200 Hz */
+    x[n] = line_read(1);
+  }
+}
+
+static void monster(float *x)
+{
+  const section_t lower = butterworth(0.2679f, false); /* 4 kHz */
+  ramp_t slow = {0};
+  for (uint32_t n = 0; n < N; n++)
+  {
+    if (n % RAMP == 0U)
+    {
+      slow = ramp(&phase[1], 27.0f);
+    }
+    const float growl = 1.0f + 0.45f * ramp_next(&slow);
+    const float y = pitch(x[n], 0.6f, &phase[0]) * growl;
+    x[n] = 0.1f * run_section(&lower, clip(25.0f * y), filter[0]);
+  }
+}
+
+static void choir(float *x)
+{
+  static const struct
+  {
+    float hz, delay;
+  } singer[4] = {{0.61f, 700.0f}, {0.83f, 980.0f}, {1.07f, 1290.0f}, {1.31f, 1630.0f}};
+  ramp_t slow[4] = {0};
+  for (uint32_t n = 0; n < N; n++)
+  {
+    if (n % RAMP == 0U)
+    {
+      for (uint32_t i = 0; i < 4U; i++)
+      {
+        slow[i] = ramp(&phase[i], singer[i].hz);
+      }
+    }
+    line_write(x[n]);
+    float sum = 0.8f * x[n];
+    for (uint32_t i = 0; i < 4U; i++)
+    {
+      /* A changing delay changes the pitch, here by up to 1.0 to 2.1 % */
+      sum += line_between(singer[i].delay + 125.0f * ramp_next(&slow[i]));
+    }
+    x[n] = 0.5f * sum;
+  }
+}
+
+static void cave(float *x)
+{
+  for (uint32_t n = 0; n < N; n++)
+  {
+    /* The long echoes go round again, each time with less treble */
+    const float back = 0.45f * line_read(11040) + 0.33f * line_read(17760); /* 230, 370 ms */
+    low += 0.28f * (back - low); /* 2.5 kHz */
+    /* First reflections of the walls */
+    const float walls = 0.45f * line_read(1968) - 0.38f * line_read(3216) + 0.3f * line_read(4656);
+    line_write(x[n] + low);
+    x[n] += walls + 1.1f * low;
+  }
+}
+
+static void underwater(float *x)
+{
+  section_t lower = {0};
+  ramp_t wobble = {0};
+  for (uint32_t n = 0; n < N; n++)
+  {
+    if (n % RAMP == 0U)
+    {
+      lower = butterworth(0.0393f + 0.0164f * ramp(&phase[0], 0.7f).value, false); /* 350 to 850 Hz */
+      wobble = ramp(&phase[1], 3.1f);
+    }
+    line_write(x[n]);
+    float y = line_between(100.0f + 60.0f * ramp_next(&wobble)); /* 2.4 % */
+    y = run_section(&lower, y, filter[0]);
+    y = run_section(&lower, y, filter[1]);
+
+    /* Bubbles while you talk: short tones that rise and fade */
+    envelope += ((fabsf(y) > envelope) ? 0.01f : 0.0002f) * (fabsf(y) - envelope);
+    if ((bubble_level < 0.05f * envelope) && (noise() % 9000U == 0U))
+    {
+      bubble_level = 1.6f * envelope;
+      bubble_hz = 350.0f + (float)(noise() % 500U);
+    }
+    bubble_hz = fminf(bubble_hz * 1.00022f, 2500.0f); /* 3.5 times higher as it fades */
+    bubble_level *= 0.9994f;
+    x[n] = y + bubble_level * oscillator(&bubble_phase, bubble_hz);
+  }
+}
+
+void voice_fx_spectrum(voice_effect_t effect, float *spectrum)
+{
+  if ((effect != VOICE_ROBOT) && (effect != VOICE_WHISPER))
+  {
+    return;
+  }
+  for (uint32_t k = 1; k < VOICE_FX_BINS; k++)
+  {
+    float *s = &spectrum[2U * k];
+    s[0] = sqrtf(s[0] * s[0] + s[1] * s[1]);
+    s[1] = 0.0f;
+  }
+  if (effect == VOICE_ROBOT)
+  {
+    /* Same phase everywhere puts one pulse in the middle of each block: 94 per second */
+    for (uint32_t k = 1; k < VOICE_FX_BINS; k += 2U)
+    {
+      spectrum[2U * k] = -spectrum[2U * k];
+    }
+    return;
+  }
+
+  /* Whisper: smooth over about 200 Hz, so that the harmonics of the voice disappear but
+   * the vowels stay; then random phases. A whisper has little below 500 Hz. */
+  float smooth = 0.0f;
+  for (uint32_t k = 1; k < VOICE_FX_BINS; k++)
+  {
+    smooth += 0.25f * (spectrum[2U * k] - smooth);
+    spectrum[2U * k] = smooth;
+  }
+  smooth = 0.0f;
+  for (uint32_t k = VOICE_FX_BINS - 1U; k > 0U; k--)
+  {
+    smooth += 0.25f * (spectrum[2U * k] - smooth);
+    const float size = (k < 12U) ? smooth * (float)(k * k) * (1.0f / 144.0f) : smooth;
+    const float p = (float)noise() * (1.0f / 16777216.0f);
+    spectrum[2U * k] = size * sine(p);
+    spectrum[2U * k + 1U] = size * sine((p >= 0.75f) ? p - 0.75f : p + 0.25f);
+  }
+}
+
+void voice_fx_run(voice_effect_t effect, float *x)
+{
+  if (effect != last_effect)
+  {
+    clear_state();
+    last_effect = effect;
+  }
+  switch (effect)
+  {
+    case VOICE_DEEP:
+    case VOICE_HIGH:
+      for (uint32_t n = 0; n < N; n++)
+      {
+        x[n] = pitch(x[n], (effect == VOICE_DEEP) ? 0.75f : 1.4f, &phase[0]);
+      }
+      break;
+    case VOICE_RADIO:
+      radio(x);
+      break;
+    case VOICE_ALIEN:
+      alien(x);
+      break;
+    case VOICE_MONSTER:
+      monster(x);
+      break;
+    case VOICE_CHOIR:
+      choir(x);
+      break;
+    case VOICE_CAVE:
+      cave(x);
+      break;
+    case VOICE_UNDERWATER:
+      underwater(x);
+      break;
+    default:
+      break; /* only in the frequency domain, or nothing */
+  }
+}

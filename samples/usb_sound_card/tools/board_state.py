@@ -105,7 +105,7 @@ expected = [  # after each touch of the script in ui.c: page and what must be se
     (HOME, {"VOLUME": -11}), (HOME, {"VOLUME": -3}), (HOME, {"VOLUME": -30}),
     (HOME, {"speaker": 1}), (HOME, {"mic": 1}), (EQ, {}), (EQ, {"bands": [6, 5, 4, 2, 0, 0, 0, 0, 0, 0]}),
     (EQ, {"bands": LINE}), (EQ, {"SOFT_TREBLE": 0}), (EFFECTS, {}), (EFFECTS, {"REVERB": 50}),
-    (EFFECTS, {"NIGHT": 1}), (EFFECTS, {"VOICE": 2}), (MIC, {}), (MIC, {"METHOD": 5}),
+    (EFFECTS, {"NIGHT": 1}), (EFFECTS, {"VOICE": 2}), (EFFECTS, {"VOICE": 9}), (MIC, {}), (MIC, {"METHOD": 5}),
     (MIC, {"AUTO_LEVEL": 0}), (MIC, {"GAIN": 18}), (ROUTING, {}), (ROUTING, {"PC_TO_USB": 100}),
     (ROUTING, {"OUTPUT": 2}), (SETTINGS, {}), (SETTINGS, {"SHOW_WAVE": 1}), (SETTINGS, {"COLOUR": 1}),
     (SETTINGS, {}), (SETTINGS, {"reset": 1}), (HOME, {}), (HOME, {"mic": 0}),

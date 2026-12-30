@@ -11,7 +11,7 @@ A USB sound card with a touchscreen, running on the [STM32F746G-DISCO](https://w
 - **Playback:** 48 kHz stereo over USB, with a 10-band equaliser, reverb, stereo width, crossfeed, night mode and a limiter
 - **Microphone:** two onboard microphones, combined and cleaned up by a choice of methods, from simple beamforming to log-spectral noise reduction
 - **Echo cancellation:** a frequency-domain Kalman filter per microphone, for calls with loudspeakers
-- **Voice effects:** deep, high, robot and radio
+- **Voice effects** that work in every program: deep, high, robot, radio, whisper, alien, monster, choir, cave and underwater
 - **Routing:** hear your own voice in the headphones, or mix the PC sound into the USB microphone
 - **Media control:** play, skip and change the volume with a joystick on the touchscreen or with the blue button
 - **Display:** live spectrum, waveform, microphone level and direction, and processor load
@@ -44,6 +44,7 @@ Playback runs in 2 ms blocks at high interrupt priority. The microphone path wor
 | --- | --- |
 | PC to board and back, digital loopback | 864,000 samples, none different |
 | Microphone processing | at most 7.4 ms of every 10.7 ms with the default settings |
+| Microphone processing with everything on | at most 9.1 ms with any voice effect, no gaps |
 | Processor load while playing and recording | 79 % |
 | Echo filter, simulated echo on the board | 25 dB lower |
 | Echo filter in simulated rooms, on the PC | 14 to 27 dB lower; 36 to 51 dB with noise reduction |

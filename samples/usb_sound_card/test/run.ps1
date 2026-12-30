@@ -15,13 +15,13 @@ if (-not (Test-Path "$out\speech.wav")) {
 }
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
 Push-Location $out
-cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && cl /nologo /O2 /W3 /LD /I..\..\Inc ..\..\test\host.c ..\..\Src\echo_cancel.c /Fe:host.dll && cl /nologo /O2 /W3 /LD /I..\..\Inc ..\..\test\host_play.c /Fe:play.dll && cl /nologo /O2 /W3 /LD /I..\..\Inc ..\..\test\host_joystick.c /Fe:joystick.dll"
+cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && cl /nologo /O2 /W3 /LD /I..\..\Inc ..\..\test\host.c ..\..\Src\echo_cancel.c ..\..\Src\voice_fx.c /Fe:host.dll && cl /nologo /O2 /W3 /LD /I..\..\Inc ..\..\test\host_play.c /Fe:play.dll && cl /nologo /O2 /W3 /LD /I..\..\Inc ..\..\test\host_joystick.c /Fe:joystick.dll"
 $built = $LASTEXITCODE
 Pop-Location
 if ($built -ne 0) { throw 'Build failed' }
 # All tests at the same time
 $jobs = @('test_mic_enhance.py', 'delays'), @('test_mic_enhance.py', 'methods'), @('test_play_fx.py', ''),
-    @('test_joystick.py', ''), @('test_echo.py', 'learn'), @('test_echo.py', 'talk')
+    @('test_voice_fx.py', ''), @('test_joystick.py', ''), @('test_echo.py', 'learn'), @('test_echo.py', 'talk')
 $tests = foreach ($j in $jobs) {
     $p = Start-Process python -ArgumentList "`"$PSScriptRoot\$($j[0])`" `"$out`" $($j[1])" -NoNewWindow -PassThru
     $null = $p.Handle # keeps the exit code available
