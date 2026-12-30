@@ -786,12 +786,13 @@ static void draw_mic(const ui_status_t *st)
     fill(90 + x, 182, (w - x < 5) ? w - x : 5, 8, level_colour(0.3f * (float)(x + 5) - 60.0f));
   }
 
-  /* Microphone 1 is the left one: its sound arrives there first, a positive delay */
+  /* Tried on the board: a talker at the left gives a negative delay, so the microphone
+     marked left is number 2 */
   text(12, 204, "Left / right", &font_small, COL_DIM, COL_BACK);
   round_rect(90, 208, 200, 6, &disc_3, COL_BUTTON, COL_BACK);
   fill(189, 205, 2, 12, COL_GRID);
   const float d = fmaxf(-4.0f, fminf(4.0f, st->mic_delay));
-  mask_at(&disc_7, 190 - (int)lroundf(23.0f * d), 211, (st->speech > 0.5f) ? COL_MIC : COL_DIM,
+  mask_at(&disc_7, 190 + (int)lroundf(23.0f * d), 211, (st->speech > 0.5f) ? COL_MIC : COL_DIM,
           COL_BACK);
 
   if (st->echo_active && settings[SET_ECHO])
