@@ -1,6 +1,6 @@
 # STM32 Audio Streamer
 
-A USB sound card with a touchscreen, running on the [STM32F746G-DISCO](https://www.st.com/en/evaluation-tools/32f746gdiscovery.html) board. Windows sees it as a loudspeaker, a microphone and a media keyboard, with no driver to install.
+A USB sound card with a touchscreen, running on the [STM32F746G-DISCO](https://www.st.com/en/evaluation-tools/32f746gdiscovery.html) board. The PC sees it as a loudspeaker, a microphone and a media keyboard, with no driver to install.
 
 ![The eight pages of the user interface](docs/images/pages.png)
 
@@ -18,6 +18,7 @@ A USB sound card with a touchscreen, running on the [STM32F746G-DISCO](https://w
 - **Media control:** play, skip and change the volume with a joystick on the touchscreen or with the blue button
 - **Display:** live spectrum, waveform, microphone level and direction, and processor load
 - **Settings** survive a restart
+- **Recovery:** after a fault the board restarts by itself and is back in a few seconds
 
 The blue button works like the one on a headset:
 
@@ -45,11 +46,13 @@ Playback runs in 2 ms blocks at high interrupt priority. The microphone path wor
 | What | Result |
 | --- | --- |
 | PC to board and back, digital loopback | 864,000 samples, none different |
-| Microphone processing | at most 7.4 ms of every 10.7 ms with the default settings |
-| Microphone processing with everything on | at most 9.5 ms with any voice effect, 10.3 ms while a sound plays too; no gaps |
+| Microphone processing | at most 7.8 ms of every 10.7 ms with the default settings |
+| Microphone processing with everything on | mostly up to 10.5 ms, 10.9 ms at worst; no gaps, but the screen gets slow |
 | Processor load while playing and recording | 79 % |
 | Echo filter, simulated echo on the board | 25 dB lower |
-| Echo filter in simulated rooms, on the PC | 14 to 27 dB lower; 36 to 51 dB with noise reduction |
+| Echo filter in simulated rooms, on the PC | 14 to 26 dB lower; 42 to 59 dB with noise reduction |
+| Simulated call: echo compared with your own voice | 48 dB lower; 35 dB with a very loud loudspeaker |
+| The same in the first second after the loudspeaker was moved | 25 dB lower |
 
 The echo figures come from simulated echoes, not yet from a real room.
 
@@ -71,6 +74,28 @@ cd samples/usb_sound_card
 Loading replaces the program on the board. Save the factory demo with STM32CubeProgrammer first if you want to keep it. The last flash sector (256 KB) is used for the settings.
 
 Then connect the USB FS socket (CN13) to the PC and headphones to CN10. In Windows, choose **STM32 Audio Board** as the output and input device.
+
+### One cable
+
+As delivered, the board takes its power from CN14, so it needs both cables. To run it from CN13 alone, unplug it and move the jumper JP1 to `usb_fs` (UM1907, section 6.4). It asks the PC for up to 500 mA, so use a socket of the PC or a hub with its own power supply.
+
+### Linux
+
+No driver is needed: the board uses the standard USB audio and keyboard classes, and `snd-usb-audio` and `usbhid` are part of the kernel. This was checked against the source code of the kernel driver, but not yet tried on a Linux PC. To check it:
+
+```bash
+lsusb -d 0483:5730   # the board is found
+aplay -l             # it is listed as a sound card ...
+arecord -l           # ... and as a microphone
+```
+
+Then choose it in the sound settings of the desktop. It works at 48 kHz only. PipeWire and PulseAudio convert other rates; with plain ALSA, use `plughw:` instead of `hw:`.
+
+### If others hear themselves
+
+- **Routing:** "PC to USB mic" must be 0 %. Above that, the label turns red and says "Others hear the PC", and the microphone on the Home page is marked too.
+- **Settings:** "Echo cancellation for loudspeakers" must be on. It only knows what the board itself plays, so the loudspeakers must be connected to the board.
+- Headphones avoid the problem completely.
 
 ### Your own sounds
 
