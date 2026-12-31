@@ -13,6 +13,9 @@
  * The played signal is the mean of left and right. Sound that differs between two
  * loudspeakers is therefore removed less well than speech, which is the same in both.
  *
+ * The played signal is delayed to match loudspeakers with a delay of their own, up to 0.4 s.
+ * echo_guard finds that delay, and hides echo that the filter cannot remove.
+ *
  * Delay added: none. Scale: full scale = 1, except the 16-bit input and output. */
 #ifndef ECHO_CANCEL_H
 #define ECHO_CANCEL_H
@@ -25,16 +28,24 @@
 
 void echo_cancel_init(void);
 
+/* What is left in the microphones, for mic_enhance */
+typedef struct
+{
+  const float *power; /* ECHO_BINS values, expected echo: 1024-point FFT of 512 samples */
+  const float *share; /* the same as a part of the power that is there, see echo_guard */
+} echo_left_t;
+
 /* played: ECHO_BLOCK samples; must not lag behind its echo in mic.
  * mic: ECHO_BLOCK interleaved stereo frames, changed in place.
- * Returns the power spectrum of the echo that is left (1024-point FFT of 512 samples),
- * or NULL if nothing was played. */
-const float *echo_cancel_run(const float *played, int16_t *mic);
+ * hurry: leaves out steps that are not needed in every block, to save about 0.6 ms.
+ * Returns NULL if nothing was played. */
+const echo_left_t *echo_cancel_run(const float *played, int16_t *mic, bool hurry);
 
 typedef struct
 {
   float reduction_db; /* by the filter alone, while something plays */
   bool active;
+  uint32_t delay; /* of the loudspeaker, in blocks */
 } echo_stats_t;
 extern echo_stats_t echo_stats;
 

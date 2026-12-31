@@ -3,6 +3,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "echo_guard.h"
 #include "fast_math.h"
 #include "real_fft.h"
 
@@ -12,7 +13,11 @@
 /* Large arrays go to SRAM on the board; the variances fit in DTCM. */
 #ifdef _MSC_VER
 #define BIG
+#define EXTERNAL
+#define FAST
 #else
+#define FAST __attribute__((section(".itcm")))
+#define EXTERNAL __attribute__((section(".sdram")))
 #define BIG __attribute__((section(".sram")))
 #endif
 
@@ -30,7 +35,7 @@
 #define NEAR_SMOOTH 0.7f
 #define TAIL_DECAY 0.61f     /* energy per block of the echo beyond the filter: 0.3 s to -60 dB */
 #define SILENCE 1e-10f       /* mean square of the played signal */
-#define ACTIVE_BLOCKS 24U    /* the echo and its tail are over after this many silent blocks */
+#define ACTIVE_BLOCKS 60U    /* the echo and its tail are over after this many silent blocks */
 
 typedef struct
 {
@@ -58,22 +63,26 @@ static float near_power[MICS][ECHO_BINS] BIG; /* everything that is not echo */
 static float uncertain[MICS][ECHO_BINS];
 static cplx ahead[MICS][ECHO_BINS] BIG; /* prediction for the next block, without its newest part */
 static float left_over[ECHO_BINS] BIG;
+static float share[ECHO_BINS] FAST;
+static const echo_left_t left = {left_over, share};
+
+/* Spectra of everything played in the last 0.5 s, for loudspeakers with a delay */
+#define PLAYED 48U
+static float past[PLAYED][N] EXTERNAL;
+static uint32_t past_pos;
+static uint32_t bulk;               /* delay of the filter input, in blocks */
+static uint32_t wrong_delay, much_left, rest;
 static float tail[ECHO_BINS] BIG;
 
 static uint32_t silent_blocks, constrain;
 static float mic_energy, out_energy;
+static float rest_copy_sum[MICS], copy_copy_sum[MICS], rest_sum[MICS];
+static uint32_t measured[MICS]; /* blocks in these sums */
 echo_stats_t echo_stats;
 
-void echo_cancel_init(void)
+/* The filter values count as uncertain again, so they follow the microphones quickly */
+static void learn_fast(void)
 {
-  memset(x_spec, 0, sizeof x_spec);
-  memset(filter, 0, sizeof filter);
-  memset(x_time, 0, sizeof x_time);
-  memset(near_power, 0, sizeof near_power);
-  memset(ahead, 0, sizeof ahead);
-  memset(uncertain, 0, sizeof uncertain);
-  memset(tail, 0, sizeof tail);
-  memset(left_over, 0, sizeof left_over);
   for (uint32_t m = 0; m < MICS; m++)
   {
     for (uint32_t b = 0; b < 2U; b++)
@@ -83,16 +92,52 @@ void echo_cancel_init(void)
       {
         for (uint32_t k = 0; k < bands[b].bins; k++)
         {
-          variance[m][bands[b].start + k * bands[b].parts + p] = v;
+          float *cell = &variance[m][bands[b].start + k * bands[b].parts + p];
+          *cell = fmaxf(*cell, v);
         }
       }
     }
   }
+}
+
+void echo_cancel_init(void)
+{
+  memset(variance, 0, sizeof variance);
+  memset(x_spec, 0, sizeof x_spec);
+  memset(filter, 0, sizeof filter);
+  memset(x_time, 0, sizeof x_time);
+  memset(near_power, 0, sizeof near_power);
+  memset(ahead, 0, sizeof ahead);
+  memset(uncertain, 0, sizeof uncertain);
+  memset(tail, 0, sizeof tail);
+  memset(left_over, 0, sizeof left_over);
+  memset(share, 0, sizeof share);
+  memset(past, 0, sizeof past);
+  past_pos = bulk = wrong_delay = much_left = rest = 0;
+  echo_guard_init();
+  learn_fast();
   newest[0] = newest[1] = 0;
   silent_blocks = ACTIVE_BLOCKS;
   constrain = 0;
   mic_energy = out_energy = 0.0f;
+  memset(rest_copy_sum, 0, sizeof rest_copy_sum);
+  memset(copy_copy_sum, 0, sizeof copy_copy_sum);
+  memset(rest_sum, 0, sizeof rest_sum);
+  memset(measured, 0, sizeof measured);
   memset(&echo_stats, 0, sizeof echo_stats);
+}
+
+static void add_spectrum(const float *played)
+{
+  for (uint32_t b = 0; b < 2U; b++)
+  {
+    const cplx *from = (const cplx *)played + bands[b].first_bin;
+    newest[b] = (newest[b] + bands[b].parts - 1U) % bands[b].parts;
+    for (uint32_t k = 0; k < bands[b].bins; k++)
+    {
+      x_spec[bands[b].start + k * bands[b].parts + newest[b]] = from[k];
+    }
+  }
 }
 
 static void add_played(const float *played)
@@ -100,18 +145,12 @@ static void add_played(const float *played)
   memcpy(x_time, &x_time[ECHO_BLOCK], ECHO_BLOCK * sizeof x_time[0]);
   memcpy(&x_time[ECHO_BLOCK], played, ECHO_BLOCK * sizeof x_time[0]);
   memcpy(work, x_time, sizeof work);
-  real_fft_forward(work, spec[0]);
-  spec[0][0] = 0.0f; /* DC, and Nyquist in the imaginary part, are not used */
-  spec[0][1] = 0.0f;
-  for (uint32_t b = 0; b < 2U; b++)
-  {
-    const cplx *from = (const cplx *)spec[0] + bands[b].first_bin;
-    newest[b] = (newest[b] + bands[b].parts - 1U) % bands[b].parts;
-    for (uint32_t k = 0; k < bands[b].bins; k++)
-    {
-      x_spec[bands[b].start + k * bands[b].parts + newest[b]] = from[k];
-    }
-  }
+  past_pos = (past_pos + 1U) % PLAYED;
+  float *now = past[past_pos];
+  real_fft_forward(work, now);
+  now[0] = 0.0f; /* DC, and Nyquist in the imaginary part, are not used */
+  now[1] = 0.0f;
+  add_spectrum(past[(past_pos + PLAYED - bulk) % PLAYED]);
 }
 
 /* spec = predicted echo; uncertain = expected power of its error. adapt() has already
@@ -257,7 +296,64 @@ static void add_tail(void)
   }
 }
 
-const float *echo_cancel_run(const float *played, int16_t *mic)
+/* The echo got louder or quieter, but its shape is the same */
+static void scale_filter(uint32_t m, float gain)
+{
+  gain = fmaxf(0.1f, fminf(gain, 8.0f));
+  for (uint32_t i = 0; i < CELLS; i++)
+  {
+    filter[m][i].re *= gain;
+    filter[m][i].im *= gain;
+  }
+  for (uint32_t k = 0; k < ECHO_BINS; k++)
+  {
+    ahead[m][k].re *= gain;
+    ahead[m][k].im *= gain;
+  }
+  rest_copy_sum[m] = 0.0f; /* measure again before the next correction */
+  rest_sum[m] = 0.0f;
+  copy_copy_sum[m] = 0.0f;
+  measured[m] = 0;
+}
+
+/* Another delay for the filter input: the filter starts again */
+static void set_delay(uint32_t blocks)
+{
+  bulk = blocks;
+  memset(filter, 0, sizeof filter);
+  memset(ahead, 0, sizeof ahead);
+  memset(uncertain, 0, sizeof uncertain);
+  memset(tail, 0, sizeof tail);
+  memset(x_spec, 0, sizeof x_spec);
+  memset(variance, 0, sizeof variance);
+  learn_fast();
+}
+
+/* Reacts to what the guard finds */
+static void supervise(guard_result_t g)
+{
+  rest -= (rest > 0U);
+  much_left = g.much_left ? much_left + 1U : much_left - (much_left > 0U);
+  /* The filter covers 12 blocks and learns the first ones best */
+  const int32_t want = (g.delay > 2) ? g.delay - 1 : 0;
+  const bool off = (g.delay >= 0) && ((want > (int32_t)bulk + 2) || (want < (int32_t)bulk));
+  wrong_delay = (off && g.much_left && g.useless) ? wrong_delay + 1U : wrong_delay - (wrong_delay > 0U);
+  if ((wrong_delay > 7U) && (rest == 0U))
+  {
+    set_delay((uint32_t)want);
+    wrong_delay = much_left = 0;
+    rest = 100U;
+  }
+  else if ((much_left > 12U) && (rest == 0U))
+  {
+    learn_fast();
+    much_left = 0;
+    rest = 100U;
+  }
+  echo_stats.delay = bulk;
+}
+
+const echo_left_t *echo_cancel_run(const float *played, int16_t *mic, bool hurry)
 {
   float energy = 0.0f;
   for (uint32_t n = 0; n < ECHO_BLOCK; n++)
@@ -273,6 +369,7 @@ const float *echo_cancel_run(const float *played, int16_t *mic)
       echo_stats.active = false;
       memset(x_spec, 0, sizeof x_spec);
       memset(x_time, 0, sizeof x_time);
+      memset(past, 0, sizeof past);
       memset(ahead, 0, sizeof ahead);
       memset(uncertain, 0, sizeof uncertain);
       memset(tail, 0, sizeof tail);
@@ -281,18 +378,25 @@ const float *echo_cancel_run(const float *played, int16_t *mic)
   }
   echo_stats.active = true;
 
-  constrain_one(); /* before adapt(), which prepares the next prediction */
+  if (!hurry)
+  {
+    constrain_one(); /* before adapt(), which prepares the next prediction */
+  }
   add_played(played);
   predict();
+  echo_guard_copy(spec[0]);
   float in_sum = 0.0f, out_sum = 0.0f;
   for (uint32_t m = 0; m < MICS; m++)
   {
     real_fft_inverse(spec[m], work);
-    float before = 0.0f, after = 0.0f;
+    float before = 0.0f, after = 0.0f, rest_copy = 0.0f, copy_copy = 1e-9f;
     for (uint32_t n = 0; n < ECHO_BLOCK; n++)
     {
       const float y = (float)mic[2U * n + m] * (1.0f / 32768.0f);
-      const float e = y - work[ECHO_BLOCK + n];
+      const float copy = work[ECHO_BLOCK + n];
+      const float e = y - copy;
+      rest_copy += e * copy;
+      copy_copy += copy * copy;
       before += y * y;
       after += e * e;
       work[ECHO_BLOCK + n] = e;
@@ -307,6 +411,18 @@ const float *echo_cancel_run(const float *played, int16_t *mic)
         mic[2U * n + m] = (int16_t)fast_round(fmaxf(-32768.0f, fminf(32767.0f, e)));
       }
     }
+    /* If the rest looks like the copy, only the loudness has changed (someone turned the
+       knob of the loudspeaker): correct the whole filter at once. */
+    rest_copy_sum[m] += 0.1f * (rest_copy - rest_copy_sum[m]);
+    copy_copy_sum[m] += 0.1f * (copy_copy - copy_copy_sum[m]);
+    rest_sum[m] += 0.1f * (after - rest_sum[m]);
+    measured[m]++;
+    const float same = rest_copy_sum[m] * rest_copy_sum[m] /
+                       (copy_copy_sum[m] * rest_sum[m] + 1e-12f);
+    if ((measured[m] > 10U) && (same > 0.5f) && (rest_sum[m] > 0.3f * copy_copy_sum[m]))
+    {
+      scale_filter(m, 1.0f + rest_copy_sum[m] / copy_copy_sum[m]);
+    }
     in_sum += before;
     out_sum += (after < 1.5f * before) ? after : before;
     memset(work, 0, ECHO_BLOCK * sizeof work[0]);
@@ -314,11 +430,14 @@ const float *echo_cancel_run(const float *played, int16_t *mic)
     spec[m][0] = 0.0f;
     spec[m][1] = 0.0f;
   }
+  const guard_result_t g = echo_guard_run(past[past_pos], spec[0], spec[1],
+                                          (in_sum + 1e-9f) / (out_sum + 1e-9f), hurry, share);
   adapt();
   add_tail();
+  supervise(g);
 
   mic_energy += 0.05f * (in_sum - mic_energy);
   out_energy += 0.05f * (out_sum - out_energy);
   echo_stats.reduction_db = fast_power_db((mic_energy + 1e-9f) / (out_energy + 1e-9f));
-  return left_over;
+  return &left;
 }

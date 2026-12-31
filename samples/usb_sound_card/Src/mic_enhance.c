@@ -29,6 +29,7 @@
 #define FOCUS_FIRST 11U     /* 515 Hz: below, the phase says little about direction */
 #define FOCUS_WIDTH 0.8f    /* samples of delay */
 #define ECHO_FLOOR 1e-5f    /* -50 dB */
+#define PAIRS_FROM 256U    /* 12 kHz: from here, two bins share one gain, to save time */
 #define XI_MIN 0.00316f     /* -25 dB */
 #define NOISE_START_BLOCKS 20U
 #define AGC_TARGET_DB (-22.0f)
@@ -226,7 +227,7 @@ static float direction_gain(uint32_t k, float ph_r, float ph_i)
 }
 
 void mic_enhance_run(const int16_t *in, int16_t *out, const mic_config_t *config,
-                     const float *echo)
+                     const echo_left_t *echo)
 {
   const mic_method_t method = config->method;
   const float gain_min = fast_from_db(-config->reduction_db);
@@ -279,6 +280,7 @@ void mic_enhance_run(const int16_t *in, int16_t *out, const mic_config_t *config
   const float rot_r = cosf(w), rot_i = sinf(w);
   float ph_r = 1.0f, ph_i = 0.0f; /* exp(+j w k): undoes the delay of microphone 2 */
   float speech_sum = 0.0f;
+  float last_gain = 1.0f;
   float focus_sum = 0.0f, focus_weight = 1e-9f;
   out_spec[0] = 0.0f;
   out_spec[1] = 0.0f;
@@ -296,8 +298,9 @@ void mic_enhance_run(const int16_t *in, int16_t *out, const mic_config_t *config
     float echo_now = 0.0f;
     if (echo != NULL)
     {
-      echo_now = fmaxf(echo[k], echo_before[k]);
-      echo_before[k] = echo[k];
+      echo_now = fmaxf(fmaxf(echo->power[k], echo_before[k]),
+                       echo->share[k] * power);
+      echo_before[k] = echo->power[k];
     }
     else
     {
@@ -331,7 +334,11 @@ void mic_enhance_run(const int16_t *in, int16_t *out, const mic_config_t *config
     }
 
     float gain = 1.0f;
-    if (method >= MIC_SUBTRACT)
+    if ((method >= MIC_SUBTRACT) && (k > PAIRS_FROM) && ((k & 1U) != 0U))
+    {
+      gain = last_gain;
+    }
+    else if (method >= MIC_SUBTRACT)
     {
       gain = reduction_gain(method, k, power, noise[k] + echo_now);
       if (method >= MIC_CLEAR)
@@ -358,6 +365,11 @@ void mic_enhance_run(const int16_t *in, int16_t *out, const mic_config_t *config
     else if (echo_now > 0.0f)
     {
       gain = sqrtf(fmaxf(1.0f - echo_now / power, 0.0f));
+    }
+    last_gain = gain;
+    if (echo_now >= power)
+    {
+      gain = 0.0f; /* nothing but echo */
     }
     /* Noise is lowered to a floor that still sounds natural, echo much further */
     const float noise_floor = (method >= MIC_SUBTRACT) ? gain_min : 1.0f;

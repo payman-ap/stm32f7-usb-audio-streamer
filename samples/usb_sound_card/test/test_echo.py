@@ -1,5 +1,5 @@
 """PC test of the echo cancellation in simulated rooms.
-Usage: test_echo.py <folder with speech.wav and host.dll> <learn | talk>
+Usage: test_echo.py <folder with speech.wav and host.dll> <learn | talk | call> [seed for the rooms]
 """
 import ctypes
 import sys
@@ -13,7 +13,7 @@ FS, HOP = 48000, 512
 OFF, BEAM, SUBTRACT, WIENER, CLEAR, FOCUS = range(6)
 folder, part = Path(sys.argv[1]), sys.argv[2]
 dll = ctypes.CDLL(str(folder / "host.dll"))
-rng = np.random.default_rng(5)
+rng = np.random.default_rng(int(sys.argv[3]) if len(sys.argv) > 3 else 5)
 ok = True
 
 
@@ -119,6 +119,12 @@ if part == "learn":
     r2 = reduction(e, clean, 8, 19)
     check("loud amplifier, close", r2 > 14, f"filter {reduction(e, clean, 1, 2):.0f} dB after 1 s, {r2:.0f} dB later")
 
+    # Under full load, the board leaves out steps in some blocks
+    e = echo_of(far, room(0.35), -34)
+    y, clean, st = run(far, e, echo=2)
+    r2 = reduction(e, clean, 8, 19)
+    check("two of three blocks in a hurry", r2 > 18, f"filter {r2:.0f} dB later")
+
     # The loudspeaker is moved after 10 s
     e1, e2 = echo_of(far, room(0.3), -34), echo_of(far, room(0.3, 160), -34)
     e = np.where(np.arange(T) < 10 * FS, e1, e2)
@@ -128,6 +134,44 @@ if part == "learn":
     total = db(raw[17 * FS:19 * FS]) - db(y[17 * FS:19 * FS])
     check("loudspeaker moved", r[3] > 12, f"filter {r[0]:.0f} dB before, then {r[1]:.0f}, {r[2]:.0f} and "
           f"{r[3]:.0f} dB; with noise reduction {total:.0f} dB at the end")
+elif part == "call":
+    # A call as the others hear it, with automatic level: the user talks for 5 s, then only the
+    # other side. Their echo is compared with the user's own voice, in blocks of 0.1 s.
+    WIN = FS // 10
+
+    def loudness(v, a, b):
+        return 10 * np.log10(np.mean(v[int(a * FS):int(b * FS)].reshape(-1, WIN) ** 2, 1) + 1e-12)
+
+    def mean(q):
+        return 10 * np.log10(np.mean(10 ** (q / 10)))
+
+    t = np.arange(T)
+    first = near2 * (t < 5 * FS)
+    other = far * (t >= 5.5 * FS)
+    own = loudness(run(zero, near2, auto=1)[0], 3, 20)
+    own = mean(own[own > own.max() - 20])
+    late = lambda x, ms: np.r_[np.zeros(48 * ms), x][:T]
+
+    def small_loudspeaker(x, drive):
+        u = x / np.abs(x).max() * drive
+        return np.tanh(u + 0.15 * u * u)
+
+    h = room(0.35)
+    knob = echo_of(other, h, -40) * np.where(t < 12 * FS, 1, 4)
+    moved = np.where(t < 12 * FS, echo_of(other, h, -34), echo_of(other, room(0.35, 160), -34))
+    # Limits in dB for the first second and for the time after 4 s
+    for name, e, start, most in (
+            ("normal", echo_of(other, h, -34), 5.5, (-40, -38)),
+            ("very loud", echo_of(other, h, -22), 5.5, (-28, -28)),
+            ("loudspeaker distorts by 4 %", echo_of(small_loudspeaker(other, 1), h, -28), 5.5, (-30, -28)),
+            ("loudspeaker 80 ms late", echo_of(late(other, 80), h, -34), 5.5, (-15, -32)),
+            ("loudspeaker 200 ms late", echo_of(late(other, 200), h, -34), 5.5, (-12, -28)),
+            ("loudspeaker 12 dB louder at 12 s", knob, 12, (-18, -32)),
+            ("loudspeaker moved at 12 s", moved, 12, (-16, -30))):
+        y, _, _ = run(other, first + e, auto=1)
+        q = [mean(loudness(y, a, b)) - own for a, b in ((start, start + 1), (start + 4, 20))]
+        check(f"call, {name}", q[0] < most[0] and q[1] < most[1],
+              f"echo against own voice: {q[0]:.0f} dB in the first second, {q[1]:.0f} dB after 4 s")
 else:
     # What the listener should hear of the near talker: the same without any echo
     want, _, _ = run(zero, near2)

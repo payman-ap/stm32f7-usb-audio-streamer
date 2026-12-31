@@ -42,6 +42,9 @@ FLASH (rx)      : ORIGIN = 0x08000000, LENGTH = 768K
 /* DTCM is never cached, so the DMA buffers are safe here.
    The linker reports an error if it no longer fits. */
 RAM (xrw)      : ORIGIN = 0x20000000, LENGTH = 64K
+/* Instruction RAM, read and written by the processor without waiting (RM0385, 2.1 and 2.2).
+   Used for small tables of the echo guard. Not at address 0, which would look like NULL. */
+ITCM (rw)      : ORIGIN = 0x00000020, LENGTH = 16K - 32
 /* SRAM1 + SRAM2: cached. Large CPU-only analysis buffers, and the stack at the top. */
 SRAM (xrw)     : ORIGIN = 0x20010000, LENGTH = 256K
 /* External memory, upper half: cached, processor only. The screen images are in the
@@ -166,6 +169,13 @@ SECTIONS
     *(.sram*)
     . = ALIGN(8);
   } >SRAM
+
+  .itcm (NOLOAD) :
+  {
+    . = ALIGN(8);
+    *(.itcm)
+    *(.itcm*)
+  } >ITCM
 
   .sdram (NOLOAD) :
   {

@@ -10,7 +10,7 @@ A USB sound card with a touchscreen, running on the [STM32F746G-DISCO](https://w
 
 - **Playback:** 48 kHz stereo over USB, with a 10-band equaliser, reverb, stereo width, crossfeed, night mode and a limiter
 - **Microphone:** two onboard microphones, combined and cleaned up by a choice of methods, from simple beamforming to log-spectral noise reduction
-- **Echo cancellation:** a frequency-domain Kalman filter per microphone, for calls with loudspeakers
+- **Echo cancellation:** a frequency-domain Kalman filter per microphone, for calls with loudspeakers. A second stage hides what the filter misses, for example after the loudspeaker was moved or when it plays 200 ms late
 - **Voice effects** that work in every program: deep, high, robot, radio, whisper, alien, monster, choir, cave and anonymous
 - **Voice pad:** drag a finger while talking to change the pitch and add an echo or a robot voice
 - **Soundboard:** short sounds for calls, heard by the others and in your headphones, even while the microphone is muted

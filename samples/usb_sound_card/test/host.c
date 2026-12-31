@@ -65,8 +65,9 @@ API void t_echo_init(void) { echo_cancel_init(); }
 API void t_echo_run(const float *played, int16_t *mic, int16_t *out, int echo, int method,
                     int auto_level, float gain, float *stats)
 {
+  static unsigned hurry; /* echo = 2: two of three blocks in a hurry */
   mic_config_t c = {(mic_method_t)method, VOICE_NORMAL, 18.0f, auto_level != 0, gain};
-  const float *left = echo ? echo_cancel_run(played, mic) : NULL;
+  const echo_left_t *left = echo ? echo_cancel_run(played, mic, echo > 1 && (hurry++ % 3) != 0) : NULL;
   mic_enhance_run(mic, out, &c, left);
   stats[0] = echo_stats.reduction_db;
   stats[1] = mic_stats.speech;

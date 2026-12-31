@@ -400,8 +400,11 @@ void BSP_AUDIO_IN_TransferComplete_CallBack(void)
 
 /* ---- Enhancement interrupt ------------------------------------------------ */
 
+/* A block lasts 10.67 ms. Above this time, the next one leaves out what can wait. */
+#define HURRY_US 9300U
+
 /* Removes the echo from one block of the microphones. Returns the power of the rest. */
-static const float *cancel_echo(uint32_t first, int16_t *mic)
+static const echo_left_t *cancel_echo(uint32_t first, int16_t *mic, bool hurry)
 {
   static float reference[MIC_HOP] SRAM;
   static float gain;
@@ -422,7 +425,7 @@ static const float *cancel_echo(uint32_t first, int16_t *mic)
     mic[2U * i + 1U] = (int16_t)fast_round(0.8f * x);
   }
 #endif
-  return echo_cancel_run(reference, mic);
+  return echo_cancel_run(reference, mic, hurry);
 }
 
 /* True from the start of speech until 0.8 s after it */
@@ -441,6 +444,7 @@ void DSP_IRQHandler(void)
 {
   static float gain = 1.0f, pc_gain;
   static bool echo_was_on;
+  static uint32_t last_us; /* time for the previous block */
   while (mic_captured - mic_processed >= MIC_HOP)
   {
     const uint32_t start = DWT->CYCCNT;
@@ -453,10 +457,10 @@ void DSP_IRQHandler(void)
        original */
     static int16_t mic[2U * MIC_HOP];
     memcpy(mic, mic_in[(p / MIC_HOP) % MIC_BLOCKS], sizeof mic);
-    const float *echo = NULL;
+    const echo_left_t *echo = NULL;
     if (route.echo_cancel)
     {
-      echo = cancel_echo(p, mic);
+      echo = cancel_echo(p, mic, last_us > HURRY_US);
       echo_was_on = true;
     }
     else if (echo_was_on)
@@ -509,6 +513,7 @@ void DSP_IRQHandler(void)
     __DMB();
     mic_processed = p;
     const uint32_t us = (DWT->CYCCNT - start) / (SystemCoreClock / 1000000U);
+    last_us = us;
     if (us > audio_counters.dsp_max_us)
     {
       audio_counters.dsp_max_us = us;

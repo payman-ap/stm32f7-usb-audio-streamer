@@ -18,6 +18,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "echo_cancel.h"
 #include "voice_fx.h"
 
 #define MIC_HOP 512U
@@ -58,9 +59,9 @@ typedef struct
 void mic_enhance_init(void);
 
 /* in: MIC_HOP interleaved stereo frames. out: MIC_HOP mono samples.
- * echo: power spectrum of the echo left in this block (echo_cancel_run), or NULL. */
+ * echo: what is left of the echo in this block (echo_cancel_run), or NULL. */
 void mic_enhance_run(const int16_t *in, int16_t *out, const mic_config_t *config,
-                     const float *echo);
+                     const echo_left_t *echo);
 
 extern mic_stats_t mic_stats;
 
