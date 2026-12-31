@@ -4,7 +4,7 @@ A USB sound card with a touchscreen, running on the [STM32F746G-DISCO](https://w
 
 ![The eight pages of the user interface](docs/images/pages.png)
 
-*Home, Media, EQ, Effects, Mic, Fun, Routing and Settings, read from the board's display memory.*
+*Home, Media, EQ, Effects, Fun, Mic, Routing and Settings, read from the board's display memory.*
 
 ## Features
 

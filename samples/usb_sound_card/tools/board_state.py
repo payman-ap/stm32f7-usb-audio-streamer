@@ -100,7 +100,7 @@ print("settings:", " ".join(f"{n}={now[i]}" for n, i in ids.items() if n != "COU
 if "touch_check" not in sym:
     sys.exit(0)
 LINE = [round(6 - 12 * i / 9) for i in range(10)]
-HOME, MEDIA, EQ, EFFECTS, MIC, FUN, ROUTING, SETTINGS = range(8)
+HOME, MEDIA, EQ, EFFECTS, FUN, MIC, ROUTING, SETTINGS = range(8)
 expected = [  # after each touch of the script in ui.c: page and what must be set
     (HOME, {"VOLUME": -11}), (HOME, {"VOLUME": -3}), (HOME, {"VOLUME": -30}),
     (HOME, {"speaker": 1}), (HOME, {"mic": 1}), (EQ, {}), (EQ, {"bands": [6, 5, 4, 2, 0, 0, 0, 0, 0, 0]}),

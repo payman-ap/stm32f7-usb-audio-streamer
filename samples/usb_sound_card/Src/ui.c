@@ -45,14 +45,14 @@ typedef enum
   PAGE_MEDIA,
   PAGE_EQ,
   PAGE_EFFECTS,
-  PAGE_MIC,
   PAGE_FUN,
+  PAGE_MIC,
   PAGE_ROUTING,
   PAGE_SETTINGS,
   PAGES
 } page_t;
 static const char *const page_name[PAGES] = {"Home", "Media", "EQ", "Effects",
-                                              "Mic", "Fun", "Routing", "Settings"};
+                                              "Fun", "Mic", "Routing", "Settings"};
 
 /* Two screen images in SDRAM: one is shown while the other is drawn. */
 static uint16_t *const frame_buf[2] = {(uint16_t *)0xC0000000, (uint16_t *)0xC0040000};
@@ -1503,11 +1503,11 @@ static const struct
   {440, 136, 440, 136, 2},  /* night mode */
   {270, 168, 270, 168, 2},  /* voice High */
   {355, 202, 355, 202, 2},  /* second row: voice Cave */
-  {257, 255, 257, 255, 2},  /* tab Mic */
+  {303, 255, 303, 255, 2},  /* tab Mic */
   {430, 43, 430, 43, 2},    /* method Focus */
   {440, 123, 440, 123, 2},  /* automatic level off */
   {184, 153, 292, 153, 3},  /* manual gain 18 dB */
-  {302, 255, 302, 255, 2},  /* tab Fun */
+  {258, 255, 258, 255, 2},  /* tab Fun */
   {40, 50, 40, 50, 2},      /* first sound */
   {357, 127, 450, 205, 4},  /* voice pad: to high and robot */
   {40, 50, 40, 50, 2},      /* the sound again: stop */
