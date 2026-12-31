@@ -15,6 +15,7 @@
 #include "stm32746g_discovery_lcd.h"
 #include "stm32746g_discovery_ts.h"
 #include "usbd_headset.h"
+#include "version.h"
 
 #define LCD_W 480
 #define LCD_H 272
@@ -939,7 +940,8 @@ static void draw_page(const analysis_result_t *a, const ui_status_t *st)
       draw_fun();
       break;
     case PAGE_SETTINGS:
-      text(12, 212, "Settings are saved automatically", &font_small, COL_DIM, COL_BACK);
+      text(12, 205, "Settings are saved automatically", &font_small, COL_DIM, COL_BACK);
+      text(12, 219, "Version " FIRMWARE_VERSION " (" BUILD_ID ")", &font_small, COL_DIM, COL_BACK);
       pill(306, 206, 166, 26, reset_armed ? "Tap again to reset" : "Reset all settings",
            reset_armed, HIT_RESET);
       break;

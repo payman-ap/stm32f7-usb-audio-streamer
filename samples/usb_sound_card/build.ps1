@@ -12,6 +12,17 @@ Set-Location $PSScriptRoot
 $out = if ($SelfTest) { 'build/selftest' } else { 'build/release' }
 $defs = if ($SelfTest) { '-DSELF_TEST' } else { '' }
 New-Item -ItemType Directory -Force $out | Out-Null
+# The Git commit for the Settings page. The file only changes with the text, to save time.
+$id = 'unknown build'
+if ((Get-Command git -ErrorAction SilentlyContinue) -and (Test-Path ../../.git)) {
+    $id = git rev-parse --short=7 HEAD
+    if (git status --porcelain) { $id += '+' }
+}
+$line = "#define BUILD_ID `"$id`""
+$file = "$PSScriptRoot/$out/build_id.h"
+if (-not (Test-Path $file) -or ([IO.File]::ReadAllText($file).Trim() -ne $line)) {
+    [IO.File]::WriteAllText($file, "$line`n")
+}
 make -s -j6 "OUT=$out" "DEFS=$defs"
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 if ($Flash) {

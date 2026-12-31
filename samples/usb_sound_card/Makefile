@@ -24,7 +24,7 @@ VPATH := $(sort $(dir $(SRC)))
 
 CPU := -mcpu=cortex-m7 -mthumb -mfpu=fpv5-sp-d16 -mfloat-abi=hard
 FLAGS := $(CPU) -DSTM32F746xx -DUSE_HAL_DRIVER -DUSE_STM32746G_DISCO -DUSE_IOEXPANDER -DUSE_USB_FS \
-  -DARM_MATH_CM7 $(DEFS) -IInc $(addprefix -I,$(BSP) $(DRV)/CMSIS/Device/ST/STM32F7xx/Include \
+  -DARM_MATH_CM7 $(DEFS) -IInc -I$(OUT) $(addprefix -I,$(BSP) $(DRV)/CMSIS/Device/ST/STM32F7xx/Include \
   $(DRV)/CMSIS/Include $(DSP)/Include $(HAL)/Inc $(USB)/Core/Inc) \
   -O2 -fno-math-errno -g3 -Wall -ffunction-sections -fdata-sections -MMD -MP
 LD := STM32F746NGHx_FLASH.ld
