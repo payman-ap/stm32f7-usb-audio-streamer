@@ -46,9 +46,9 @@ Playback runs in 2 ms blocks at high interrupt priority. The microphone path wor
 | What | Result |
 | --- | --- |
 | PC to board and back, digital loopback | 864,000 samples, none different |
-| Microphone processing | at most 7.8 ms of every 10.7 ms with the default settings |
+| Microphone processing | at most 8.1 ms of every 10.7 ms with the default settings |
 | Microphone processing with everything on | mostly up to 10.5 ms, 10.9 ms at worst; no gaps, but the screen gets slow |
-| Processor load while playing and recording | 79 % |
+| Processor load while playing and recording | up to 100 %: sound comes first, and the display takes the time that is left (about 30 updates per second) |
 | Echo filter, simulated echo on the board | 25 dB lower |
 | Echo filter in simulated rooms, on the PC | 14 to 26 dB lower; 42 to 59 dB with noise reduction |
 | Simulated call: echo compared with your own voice | 48 dB lower; 35 dB with a very loud loudspeaker |
