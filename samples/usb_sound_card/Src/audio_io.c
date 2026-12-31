@@ -398,6 +398,11 @@ void BSP_AUDIO_IN_TransferComplete_CallBack(void)
   capture_half(&rx_dma[2U * HALF]);
 }
 
+uint32_t audio_captured(void)
+{
+  return mic_captured;
+}
+
 /* ---- Enhancement interrupt ------------------------------------------------ */
 
 /* A block lasts 10.67 ms. Above this time, the next one leaves out what can wait. */

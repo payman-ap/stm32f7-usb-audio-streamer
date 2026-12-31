@@ -87,6 +87,10 @@ print("fault register", word["0xE000ED28"], "| uptime", get("uwTick", "I")[0], "
       get("frame_time_max_us", "I")[0], "us")
 print("play underruns %d overruns %d | mic underruns %d overruns %d | levels %.0f %.0f | "
       "mic processing max %d us of 10667, playback max %d us of 2000" % get("audio_counters", "4I2f2I"))
+r = get("last_restart", "4I")
+print("last start: %s, restarts since power on: %d%s" % (
+    ("power or reset button", "after a fault", "after a hardware error", "by the watchdog")[r[0]], r[1],
+    " | fault at 0x%08X, CFSR %08X" % r[2:] if r[0] == 1 else ""))
 h = get("headset", "4?7I")
 print("speaker/mic streaming %d %d | feedback %.4f frames/ms | packets 47/48/49: %d %d %d"
       % (h[0], h[1], h[5] / 16384, *h[8:]))

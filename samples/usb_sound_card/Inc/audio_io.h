@@ -65,6 +65,9 @@ void audio_mic_start(void);
 /* Once per ms. Fills mono samples and returns how many: 47 to 49. */
 uint32_t audio_mic_read(int16_t *mono);
 
+/* Frames from the microphones so far. It counts as long as the audio hardware runs. */
+uint32_t audio_captured(void);
+
 typedef struct
 {
   uint32_t play_underruns, play_overruns, mic_underruns, mic_overruns;

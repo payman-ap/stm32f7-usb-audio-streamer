@@ -15,6 +15,7 @@
 #include "audio_io.h"
 #include "audio_tap.h"
 #include "echo_cancel.h"
+#include "restart.h"
 #include "mic_enhance.h"
 #include "settings.h"
 #include "ui.h"
@@ -57,6 +58,7 @@ void cpu_idle(void)
 
 int main(void)
 {
+  restart_init();
   MPU_Config();
   CPU_CACHE_Enable();
   HAL_Init();
@@ -88,6 +90,8 @@ int main(void)
 
   uint32_t last_frame_ms = HAL_GetTick();
   uint32_t last_led_ms = last_frame_ms;
+  uint32_t last_captured = audio_captured();
+  restart_watchdog_start();
   while (1)
   {
     uint32_t now_ms = HAL_GetTick();
@@ -95,6 +99,20 @@ int main(void)
     {
       last_led_ms = now_ms;
       BSP_LED_Toggle(LED1);
+      const uint32_t captured = audio_captured();
+      restart_alive(captured != last_captured);
+      last_captured = captured;
+#ifdef SELF_TEST
+      /* Set by a debugger, to try the restart: 1 a fault, 2 a program that hangs */
+      static volatile uint32_t break_down;
+      if (break_down == 1U)
+      {
+        *(volatile uint32_t *)0xFFFFFFF0U = 0;
+      }
+      while (break_down == 2U)
+      {
+      }
+#endif
     }
     if (now_ms - last_frame_ms < FRAME_PERIOD_MS)
     {
@@ -248,10 +266,7 @@ void SystemClock_Config(void)
   */
 static void Error_Handler(void)
 {
-  /* User may add here some code to deal with this error */
-  while(1)
-  {
-  }
+  restart_error();
 }
 
 /**
