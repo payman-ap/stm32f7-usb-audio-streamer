@@ -2,7 +2,7 @@
 #ifndef VERSION_H
 #define VERSION_H
 
-#define FIRMWARE_VERSION "1.0"
+#define FIRMWARE_VERSION "1.1"
 
 /* build.ps1 writes the Git commit into build_id.h; "+" means with changes not committed */
 #if __has_include("build_id.h")
