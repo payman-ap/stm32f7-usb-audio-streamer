@@ -233,7 +233,6 @@ static void Get_SerialNum(void)
   deviceserial2 = *(uint32_t*)DEVICE_ID3;
   
   deviceserial0 += deviceserial2;
-  deviceserial0 += 3; /* a new number, so Windows does not reuse the old speaker-only setup */
   
   if (deviceserial0 != 0)
   {

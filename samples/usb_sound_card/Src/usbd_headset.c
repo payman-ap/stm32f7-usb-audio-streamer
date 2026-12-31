@@ -68,7 +68,7 @@ __ALIGN_BEGIN static uint8_t report_desc[] __ALIGN_END = {
 __ALIGN_BEGIN static uint8_t hid_desc[] __ALIGN_END = {HID_DESC};
 
 __ALIGN_BEGIN static uint8_t config_desc[] __ALIGN_END = {
-  9, 0x02, W(CONFIG_LENGTH), INTERFACES, 1, 0, 0xC0, 50,
+  9, 0x02, W(CONFIG_LENGTH), INTERFACES, 1, 0, 0x80, 250, /* powered by the bus, up to 500 mA */
 
   /* Control interface: PC -> mute -> headphones, and microphone -> mute -> PC */
   9, 0x04, IF_CONTROL, 0, 0, 0x01, 0x01, 0, 0,
@@ -244,6 +244,9 @@ static uint8_t Init(USBD_HandleTypeDef *pdev, uint8_t cfgidx)
   key_open = (USBD_LL_OpenEP(pdev, EP_KEYS, USBD_EP_TYPE_INTR, REPORT_BYTES) == USBD_OK);
   alternate[IF_SPEAKER] = 0;
   alternate[IF_MIC] = 0;
+  /* A new connection starts without the mute of the last PC */
+  headset.speaker_mute = false;
+  headset.mic_mute = false;
   return (uint8_t)USBD_OK;
 }
 
