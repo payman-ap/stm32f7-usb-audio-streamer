@@ -439,15 +439,17 @@ static void draw_row(const row_t *r)
   const int mid = r->y + ROW_H / 2;
   /* Manual gain has no effect while the level is automatic */
   const bool dim = (r->setting == SET_GAIN) && settings[SET_AUTO_LEVEL];
+  const bool leak = (r->setting == SET_PC_TO_USB) && (value > 0);
   if (r->label != NULL)
   {
-    text(12, mid - font_medium.height / 2, r->label, &font_medium, dim ? COL_DIM : COL_TEXT,
-         COL_BACK);
+    text(12, mid - font_medium.height / 2, leak ? "Others hear the PC" : r->label, &font_medium,
+         leak ? COL_OFF : (dim ? COL_DIM : COL_TEXT), COL_BACK);
   }
   if (r->type == ROW_SLIDER)
   {
     const int pos = (value - range->min) * SLIDER_W / (range->max - range->min);
-    slider(SLIDER_X, mid, SLIDER_W, pos, dim ? COL_DIM : accent, dim ? COL_DIM : COL_TEXT);
+    slider(SLIDER_X, mid, SLIDER_W, pos, leak ? COL_OFF : (dim ? COL_DIM : accent),
+           dim ? COL_DIM : COL_TEXT);
     char s[12];
     snprintf(s, sizeof s, "%d %s", value, r->unit);
     text(468 - text_width(s, &font_medium), mid - font_medium.height / 2, s, &font_medium,
@@ -685,8 +687,10 @@ static void draw_home(const analysis_result_t *a, const ui_status_t *st)
                mic_off ? COL_OFF : COL_MIC, mic_off ? COL_TEXT : COL_BACK, HIT_MIC);
   text_centred(38, LABEL_Y, speaker_off ? "Muted" : "Speaker", &font_small,
                speaker_off ? COL_OFF : COL_DIM, COL_BACK);
-  text_centred(322, LABEL_Y, mic_off ? (hold ? "Hold to talk" : "Muted") : (hold ? "Talking" : "Mic"),
-               &font_small, mic_off ? COL_OFF : COL_DIM, COL_BACK);
+  /* The others in a call hear their own voice if the PC sound goes to the microphone */
+  const bool leak = settings[SET_PC_TO_USB] > 0;
+  text_centred(322, LABEL_Y, leak ? (mic_off ? "PC sound" : "Mic + PC") : mic_off ? (hold ? "Hold to talk" : "Muted") : (hold ? "Talking" : "Mic"),
+               &font_small, (mic_off || leak) ? COL_OFF : COL_DIM, COL_BACK);
 
   /* Volume */
   const int volume = settings[SET_VOLUME];
