@@ -75,9 +75,11 @@ Loading replaces the program on the board. Save the factory demo with STM32CubeP
 
 Then connect the USB FS socket (CN13) to the PC and headphones to CN10. In Windows, choose **STM32 Audio Board** as the output and input device.
 
-### One cable
+### Power: use both cables
 
-As delivered, the board takes its power from CN14, so it needs both cables. To run it from CN13 alone, unplug it and move the jumper JP1 to `usb_fs` (UM1907, section 6.4). It asks the PC for up to 500 mA, so use a socket of the PC or a hub with its own power supply.
+Leave the jumper JP1 on `5V link`, as delivered, and connect both cables: CN14 powers the board and CN13 carries the sound.
+
+> **Warning:** the board can also be powered from CN13 alone, with JP1 on `usb_fs` (UM1907, section 6.4), but this is not recommended here. On one board, the USB chip U15 was found to be very hot and the display dim shortly after changing to this setting. It is not known whether the setting was the cause. If you use it anyway, unplug all cables before you move the jumper, and unplug the board if a chip gets too hot to touch.
 
 ### Linux
 
